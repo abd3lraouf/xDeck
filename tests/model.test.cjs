@@ -120,6 +120,24 @@ test('new settings are kept or fall back: scale, columns on screen', () => {
     assert.equal(X.normalizeState({ perScreen: 42, columns: [] }).perScreen, 0);
 });
 
+test('resizing: mouse distance is divided by the zoom and shared by the sub-columns', () => {
+    assert.equal(X.resizeWidth(400, 150, 1.5, 1), 500);
+    assert.equal(X.resizeWidth(800, 300, 1.5, 2), 500);
+    assert.equal(X.resizeWidth(400, -900, 1.5, 1), 260);
+    assert.equal(X.resizeWidth(400, 9000, 1, 1), 1600);
+});
+
+test('width buttons and stored widths', () => {
+    assert.equal(X.widthKey(0), 'auto');
+    assert.equal(X.widthKey(480), 'l');
+    assert.equal(X.widthKey(517), null);
+    assert.equal(X.cleanWidth('517.4'), 517);
+    assert.equal(X.cleanWidth(5), 0);
+    assert.equal(X.cleanWidth('x'), 0);
+    const s = X.normalizeState({ columns: [{ type: 'home', px: 700 }, { type: 'following' }] });
+    assert.deepEqual(s.columns.map(c => c.px), [700, 0]);
+});
+
 test('auto zoom: 150% on 4K at 100% scaling, 100% when Windows already scales', () => {
     assert.equal(X.autoZoom(3840, 1), 1.5);
     assert.equal(X.autoZoom(2560, 1.5), 1);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.4.0
+// @version      0.5.0
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -39,6 +39,7 @@
 
     // ------------------------------------------------------------------ model
     var WIDTHS = { s: 340, m: 400, l: 480, xl: 600 };
+    var MIN_W = 260, MAX_W = 1600;
     var REFRESH_STEPS = [0, 60, 120, 300, 900];
     var GRID_STEPS = [1, 2, 3];
     var SCALE_STEPS = [0.85, 1, 1.15, 1.3];
@@ -150,7 +151,8 @@
                 width: WIDTHS[c.width] ? c.width : 'm',
                 refresh: REFRESH_STEPS.indexOf(Number(c.refresh)) >= 0 ? Number(c.refresh) : 0,
                 grid: GRID_STEPS.indexOf(Number(c.grid)) >= 0 ? Number(c.grid) : defaultGrid(c.type),
-                scale: SCALE_STEPS.indexOf(Number(c.scale)) >= 0 ? Number(c.scale) : 1 });
+                scale: SCALE_STEPS.indexOf(Number(c.scale)) >= 0 ? Number(c.scale) : 1,
+                px: cleanWidth(c.px) });
         });
         return out;
     }
@@ -184,6 +186,30 @@
         return { col: col, top: top, report: Math.max(1, after - before), bottoms: next };
     }
 
+    /** A stored column width: whole pixels between MIN_W and MAX_W, or 0 for automatic. */
+    function cleanWidth(v) {
+        var n = Math.round(Number(v));
+        return isFinite(n) && n >= MIN_W && n <= MAX_W ? n : 0;
+    }
+
+    /**
+     * Width per sub-column while dragging a column's edge.
+     * startTotal: the column's width when the drag began (deck pixels),
+     * dx: how far the mouse moved (screen pixels), zoom: deck zoom,
+     * span: posts per row. Returns whole pixels, kept between MIN_W and MAX_W.
+     */
+    function resizeWidth(startTotal, dx, zoom, span) {
+        var per = (startTotal + dx / (zoom || 1)) / (span || 1);
+        return Math.max(MIN_W, Math.min(MAX_W, Math.round(per)));
+    }
+
+    /** Which width button is lit: a preset that matches, 'auto', or none for a dragged width. */
+    function widthKey(px) {
+        if (!px) return 'auto';
+        for (var k in WIDTHS) if (WIDTHS[k] === px) return k;
+        return null;
+    }
+
     /** Zoom for the deck: stored value, or a guess from the screen size. */
     function autoZoom(innerWidth, dpr) {
         var physical = innerWidth * (dpr || 1);
@@ -197,7 +223,8 @@
         module.exports = { columnPath: columnPath, samePlace: samePlace, shouldOpenDeck: shouldOpenDeck, columnTitle: columnTitle, makeColumn: makeColumn,
             normalizeState: normalizeState, defaultState: defaultState, autoZoom: autoZoom, TYPES: TYPES,
             WIDTHS: WIDTHS, REFRESH_STEPS: REFRESH_STEPS, GRID_STEPS: GRID_STEPS, defaultGrid: defaultGrid,
-            masonryStep: masonryStep, SCALE_STEPS: SCALE_STEPS, SCREEN_STEPS: SCREEN_STEPS };
+            masonryStep: masonryStep, SCALE_STEPS: SCALE_STEPS, SCREEN_STEPS: SCREEN_STEPS,
+            resizeWidth: resizeWidth, widthKey: widthKey, cleanWidth: cleanWidth, WIDTHS: WIDTHS };
         return;
     }
 
@@ -634,6 +661,13 @@
         root.addEventListener('mouseenter', function () { rt.hover = true; });
         root.addEventListener('mouseleave', function () { rt.hover = false; });
         this.bindDrag(rt, head);
+        var grabber = el('div', 'xd-resize');
+        grabber.title = 'Drag to resize · double-click for automatic width';
+        grabber.appendChild(el('span', 'xd-resize-bar'));
+        rt.sizeTip = el('div', 'xd-size-tip');
+        root.appendChild(grabber);
+        root.appendChild(rt.sizeTip);
+        this.bindResize(rt, grabber);
         rt.root = root;
         rt.frame = frame;
         this.cols[col.id] = rt;
@@ -649,8 +683,10 @@
     /** A column with 2 posts per row is two columns wide, so every sub-column matches the others. */
     Deck.prototype.sizeColumn = function (rt) {
         var span = rt.col.grid || 1;
-        var w = (this.state.perScreen ? this.unit : (WIDTHS[rt.col.width] || WIDTHS.m)) * span;
+        var w = (rt.col.px || (this.state.perScreen ? this.unit : (WIDTHS[rt.col.width] || WIDTHS.m))) * span;
         rt.root.style.setProperty('--xd-w', w + 'px');
+        // A column given a width keeps it; "Fill the screen" stretches only the automatic ones.
+        rt.root.classList.toggle('is-sized', !!rt.col.px);
         rt.root.style.setProperty('--xd-span', String(span));
         rt.root.classList.toggle('is-wide', span > 1);
         if (rt.spanEl) rt.spanEl.textContent = span > 1 ? span + '×' : '';
@@ -888,6 +924,77 @@
      * aside, a glowing slot shows where it lands, and it settles with a spring.
      * Columns move by CSS order only, so the frames never reload.
      */
+    /** Drag the right edge of a column to set its width; double-click returns to automatic. */
+    Deck.prototype.bindResize = function (rt, grabber) {
+        var self = this;
+        grabber.addEventListener('dblclick', function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            rt.col.px = 0;
+            self.save();
+            self.sizeColumn(rt);
+            self.syncWidthButtons(rt);
+        });
+        grabber.addEventListener('pointerdown', function (ev) {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            self.closeMenus();
+            var z = self.zoom();
+            var span = rt.col.grid || 1;
+            var startX = ev.clientX;
+            var startTotal = rt.root.getBoundingClientRect().width / z;
+            var last = null;
+            try { grabber.setPointerCapture(ev.pointerId); } catch (e) { /* old browsers */ }
+            self.app.classList.add('is-resizing');
+            rt.root.classList.add('is-resizing', 'no-anim');
+            function show(px) {
+                rt.sizeTip.textContent = (span > 1 ? span + ' × ' : '') + px + ' px';
+            }
+            show(Math.round(startTotal / span));
+            function move(e) {
+                var px = resizeWidth(startTotal, e.clientX - startX, z, span);
+                if (px === last) return;
+                last = px;
+                rt.col.px = px;
+                self.sizeColumn(rt);
+                show(px);
+                // keep the edge in view when it passes the right side of the deck
+                var sr = self.strip.getBoundingClientRect();
+                if (e.clientX > sr.right - 40) self.strip.scrollLeft += 24;
+            }
+            var done = false;
+            function end(e) {
+                if (done) return;
+                done = true;
+                // the release point decides, even if the last move was merged away
+                if (e && e.type === 'pointerup') move(e);
+                grabber.removeEventListener('pointermove', move);
+                grabber.removeEventListener('pointerup', end);
+                grabber.removeEventListener('pointercancel', end);
+                grabber.removeEventListener('lostpointercapture', end);
+                self.app.classList.remove('is-resizing');
+                rt.root.classList.remove('is-resizing');
+                setTimeout(function () { rt.root.classList.remove('no-anim'); }, 30);
+                if (last !== null) self.save();
+                self.syncWidthButtons(rt);
+            }
+            grabber.addEventListener('pointermove', move);
+            grabber.addEventListener('pointerup', end);
+            grabber.addEventListener('pointercancel', end);
+            grabber.addEventListener('lostpointercapture', end);
+        });
+    };
+
+    /** Lights the matching width button in an open column menu. */
+    Deck.prototype.syncWidthButtons = function (rt) {
+        var seg = document.querySelector('.xd-menu[data-for="' + rt.col.id + '"] .xd-width-seg');
+        if (!seg) return;
+        var key = widthKey(rt.col.px);
+        var all = seg.querySelectorAll('.xd-seg-btn');
+        for (var i = 0; i < all.length; i++) all[i].classList.toggle('is-on', all[i].getAttribute('data-v') === key);
+    };
+
     Deck.prototype.bindDrag = function (rt, head) {
         var self = this;
         head.addEventListener('pointerdown', function (ev) {
@@ -1039,10 +1146,15 @@
         anchor.classList.add('is-on');
         var m = el('div', 'xd-menu');
         m.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        m.setAttribute('data-for', rt.col.id);
         m.appendChild(el('div', 'xd-menu-label', 'Width'));
-        m.appendChild(this.segmented(['s', 'm', 'l', 'xl'], ['S', 'M', 'L', 'XL'], rt.col.width, function (v) {
-            rt.col.width = v; self.save(); self.sizeColumn(rt);
-        }));
+        var wseg = this.segmented(['auto', 's', 'm', 'l', 'xl'], ['Auto', 'S', 'M', 'L', 'XL'], widthKey(rt.col.px), function (v) {
+            rt.col.px = v === 'auto' ? 0 : WIDTHS[v];
+            self.save(); self.sizeColumn(rt);
+        });
+        wseg.classList.add('xd-width-seg');
+        m.appendChild(wseg);
+        m.appendChild(el('div', 'xd-menu-note', 'Or drag the column\'s right edge.'));
         m.appendChild(el('div', 'xd-menu-label', 'Posts per row'));
         m.appendChild(this.segmented(GRID_STEPS, ['1', '2', '3'], rt.col.grid || 1, function (v) {
             rt.col.grid = v; self.save(); self.applyGrid(rt); self.sizeColumn(rt);
@@ -1079,6 +1191,7 @@
         values.forEach(function (v, i) {
             var b = el('button', 'xd-seg-btn' + (v === current ? ' is-on' : ''), labels[i]);
             b.type = 'button';
+            b.setAttribute('data-v', String(v));
             b.addEventListener('click', function () {
                 var all = wrap.querySelectorAll('.xd-seg-btn');
                 for (var k = 0; k < all.length; k++) all[k].classList.remove('is-on');
@@ -1251,10 +1364,14 @@
 
         var allw = el('div', 'xd-set');
         allw.appendChild(el('div', 'xd-set-label', 'Width of every column'));
-        allw.appendChild(this.segmented(['s', 'm', 'l', 'xl'], ['S', 'M', 'L', 'XL'], null, function (v) {
-            self.state.columns.forEach(function (c) { c.width = v; if (self.cols[c.id]) self.sizeColumn(self.cols[c.id]); });
+        allw.appendChild(this.segmented(['auto', 's', 'm', 'l', 'xl'], ['Auto', 'S', 'M', 'L', 'XL'], null, function (v) {
+            self.state.columns.forEach(function (c) {
+                c.px = v === 'auto' ? 0 : WIDTHS[v];
+                if (self.cols[c.id]) self.sizeColumn(self.cols[c.id]);
+            });
             self.save();
         }));
+        allw.appendChild(el('div', 'xd-set-note', 'Auto columns share the free space when "Fill the screen" is on.'));
         p.appendChild(allw);
 
         var reset = el('button', 'xd-menu-btn is-danger xd-reset');
@@ -1381,6 +1498,20 @@
         '.xd-col.is-entering { opacity: 0; transform: translateY(18px) scale(.98); }',
         '.xd-col.is-leaving { opacity: 0; transform: scale(.96); flex-basis: 0 !important; width: 0; min-width: 0; overflow: hidden; border: 0; }',
         '.xd-app.is-dragging .xd-frame { pointer-events: none; }',
+        '.xd-app.is-fit .xd-col.is-sized { flex: 0 0 var(--xd-w, 400px); }',
+        '.xd-resize { position: absolute; top: 0; bottom: 0; right: -6px; width: 12px; z-index: 7; cursor: col-resize; touch-action: none; }',
+        '.xd-resize-bar { position: absolute; top: 0; bottom: 0; left: 5px; width: 2px; border-radius: 2px; opacity: 0;',
+        '  background: var(--xd-grad); box-shadow: 0 0 12px rgba(29, 155, 240, .7); transition: opacity .18s ease, transform .18s ease; transform: scaleY(.6); }',
+        '.xd-resize:hover .xd-resize-bar, .xd-col.is-resizing .xd-resize-bar { opacity: 1; transform: scaleY(1); }',
+        '.xd-app.is-dragging .xd-resize { display: none; }',
+        '.xd-app.is-resizing .xd-frame { pointer-events: none; }',
+        '.xd-app.is-resizing, .xd-app.is-resizing * { cursor: col-resize !important; user-select: none; }',
+        '.xd-col.is-resizing { box-shadow: inset 0 0 0 1px rgba(29, 155, 240, .45); }',
+        '.xd-size-tip { position: absolute; top: 72px; right: 14px; z-index: 8; padding: 6px 12px; border-radius: 9999px; pointer-events: none;',
+        '  font: 800 13px/1 inherit; font-variant-numeric: tabular-nums; color: #fff; background: var(--xd-grad);',
+        '  box-shadow: 0 6px 20px rgba(0, 0, 0, .45); opacity: 0; transform: translateY(-6px) scale(.9); transition: opacity .15s ease, transform .2s cubic-bezier(.2, 1.4, .4, 1); }',
+        '.xd-col.is-resizing .xd-size-tip { opacity: 1; transform: none; }',
+        '.xd-menu-note { margin: 2px 0 6px; font-size: 12px; color: var(--xd-muted); }',
         '.xd-app.is-dragging, .xd-app.is-dragging * { cursor: grabbing !important; user-select: none; }',
         '.xd-app.is-dragging .xd-col:not(.is-lifted) { opacity: .62; filter: saturate(.7);',
         '  transition: transform .34s cubic-bezier(.2, .9, .3, 1), opacity .25s ease, filter .25s ease; }',
