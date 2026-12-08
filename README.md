@@ -15,7 +15,7 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
   - Each column can be S, M, L or XL.
 - **Looks like X:** X's own font, dark colours, menus, tooltips, checkboxes and white pill buttons; the rail looks like X's compact navigation.
 - **+ / − in each column header** adds or removes one column inside it (one more or one fewer post per row).
-- **Posts per row:** show 1 to 6 posts side by side in a column (1 2 3 4 / 5 6 7 8 with 4, never the same post twice). **For you** uses 2 by default; every other column starts with 1.
+- **Posts per row:** show 1 to 6 posts side by side in a column (1 2 3 4 / 5 6 7 8 with 4, never the same post twice). **For you** and **Following** share one layout and start with 2; every other column starts with 1.
   - Posts keep their natural height and stack like bricks: each new post goes under the shorter side, so there are no empty gaps.
   - A column with 2 per row is twice as wide (a "2×" badge in its header), so each of its halves is exactly as wide as a normal column.
   - Scrolling and loading more posts work as normal: each post tells X how far the shorter side grew, so X's own positions match the layout.

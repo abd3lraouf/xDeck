@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.7.0
+// @version      0.7.1
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -45,7 +45,8 @@
     var SCALE_STEPS = [0.85, 1, 1.15, 1.3];
     var SCREEN_STEPS = [0, 3, 4, 5, 6, 7, 8];
     /** Posts per row: For you shows two side by side by default. */
-    function defaultGrid(type) { return type === 'home' ? 2 : 1; }
+    /** For you and Following share one layout: 2 posts per row to start. */
+    function defaultGrid(type) { return type === 'home' || type === 'following' ? 2 : 1; }
 
     var TYPES = {
         home:          { label: 'For you',       icon: 'home',     path: '/home', tab: 0, desc: 'Posts picked for you' },
@@ -126,7 +127,7 @@
     }
 
     function defaultState() {
-        return { version: 1, zoom: 0, fit: true, takeover: true, perScreen: 0, columns: ['home', 'following', 'notifications', 'bookmarks'].map(function (t) {
+        return { version: 1, layout: 2, zoom: 0, fit: true, takeover: true, perScreen: 0, columns: ['home', 'following', 'notifications', 'bookmarks'].map(function (t) {
             return makeColumn(t, '');
         }) };
     }
@@ -135,7 +136,7 @@
     function normalizeState(raw) {
         var base = defaultState();
         if (!raw || typeof raw !== 'object' || !Array.isArray(raw.columns)) return base;
-        var out = { version: 1, zoom: 0, fit: raw.fit !== false, takeover: raw.takeover !== false,
+        var out = { version: 1, layout: 2, zoom: 0, fit: raw.fit !== false, takeover: raw.takeover !== false,
             perScreen: SCREEN_STEPS.indexOf(Number(raw.perScreen)) >= 0 ? Number(raw.perScreen) : 0, columns: [] };
         var z = Number(raw.zoom);
         out.zoom = isFinite(z) && z >= 0.5 && z <= 3 ? Math.round(z * 100) / 100 : 0;
@@ -154,6 +155,13 @@
                 scale: SCALE_STEPS.indexOf(Number(c.scale)) >= 0 ? Number(c.scale) : 1,
                 px: cleanWidth(c.px) });
         });
+        // Decks saved before Following shared the For you layout: give Following the same posts per row once.
+        if (!(Number(raw.layout) >= 2)) {
+            var home = out.columns.filter(function (c) { return c.type === 'home'; })[0];
+            out.columns.forEach(function (c) {
+                if (c.type === 'following' && c.grid <= 1) c.grid = home ? home.grid : defaultGrid('following');
+            });
+        }
         return out;
     }
 
@@ -366,7 +374,9 @@
         function schedule() {
             if (queued) return;
             queued = true;
-            requestAnimationFrame(layout);
+            // Chrome sends no animation frames to a hidden or minimised window, but X keeps adding posts
+            if (document.hidden) setTimeout(layout, 50);
+            else requestAnimationFrame(layout);
         }
         var mo = new MutationObserver(schedule);
         var watch = function () {

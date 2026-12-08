@@ -92,7 +92,8 @@ test('the deck opens on x.com and /home unless turned off or Classic X was chose
 
 test('For you defaults to two posts per row; others to one; bad values fall back', () => {
     assert.equal(X.makeColumn('home').grid, 2);
-    assert.equal(X.makeColumn('following').grid, 1);
+    assert.equal(X.makeColumn('following').grid, 2);
+    assert.equal(X.makeColumn('notifications').grid, 1);
     const s = X.normalizeState({ columns: [{ type: 'home' }, { type: 'home', grid: 3 }, { type: 'notifications', grid: 9 }] });
     assert.deepEqual(s.columns.map(c => c.grid), [2, 3, 1]);
 });
@@ -136,6 +137,16 @@ test('width buttons and stored widths', () => {
     assert.equal(X.cleanWidth('x'), 0);
     const s = X.normalizeState({ columns: [{ type: 'home', px: 700 }, { type: 'following' }] });
     assert.deepEqual(s.columns.map(c => c.px), [700, 0]);
+});
+
+test('older decks: Following takes the For you layout once, later choices stay', () => {
+    const old = X.normalizeState({ columns: [{ type: 'home', grid: 4 }, { type: 'following', grid: 1 }, { type: 'notifications', grid: 1 }] });
+    assert.deepEqual(old.columns.map(c => c.grid), [4, 4, 1]);
+    assert.equal(old.layout, 2);
+    const later = X.normalizeState({ layout: 2, columns: [{ type: 'home', grid: 4 }, { type: 'following', grid: 1 }] });
+    assert.deepEqual(later.columns.map(c => c.grid), [4, 1]);
+    const noHome = X.normalizeState({ columns: [{ type: 'following', grid: 1 }] });
+    assert.deepEqual(noHome.columns.map(c => c.grid), [2]);
 });
 
 test('auto zoom: 150% on 4K at 100% scaling, 100% when Windows already scales', () => {
