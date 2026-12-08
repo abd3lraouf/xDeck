@@ -97,16 +97,27 @@ test('For you defaults to two posts per row; others to one; bad values fall back
     assert.deepEqual(s.columns.map(c => c.grid), [2, 3, 1]);
 });
 
-test('gridRow splits the row height so X\'s positions match the grid', () => {
-    const r = X.gridRow([299, 239], 2, 0);
-    assert.equal(r.rowHeight, 299);
-    assert.deepEqual(r.shares, [150, 149]);
-    assert.equal(r.shares.reduce((a, b) => a + b), 299);
-    const r3 = X.gridRow([100, 400.4, 0], 3, 0);
-    assert.equal(r3.rowHeight, 401);
-    assert.equal(r3.shares.reduce((a, b) => a + b), 401);
-    assert.equal(X.gridRow([120, 0], 2, 500).rowHeight, 500);
-    assert.deepEqual(X.gridRow([0, 0], 2, 0).shares, [1, 1]);
+test('masonry: each post goes to the shorter half and reports how far the shorter half moved', () => {
+    let st = [0, 0];
+    const tops = [], reports = [], cols = [];
+    for (const h of [300, 500, 200, 400, 100]) {
+        const s = X.masonryStep(st, h);
+        tops.push(s.top); reports.push(s.report); cols.push(s.col); st = s.bottoms;
+    }
+    assert.deepEqual(cols, [0, 1, 0, 0, 1]);
+    assert.deepEqual(tops, [0, 0, 300, 500, 500]);
+    // X's position of post i is the sum of earlier reports: it must equal the masonry top
+    // (the first post reports 1 px because the min did not move: X ignores 0 px)
+    let sum = 0;
+    for (let i = 0; i < tops.length; i++) { assert.ok(Math.abs(sum - tops[i]) <= i, 'post ' + i); sum += reports[i]; }
+    assert.ok(reports.every(r => r >= 1));
+});
+
+test('new settings are kept or fall back: scale, columns on screen', () => {
+    const s = X.normalizeState({ perScreen: 5, columns: [{ type: 'home', scale: 1.15 }, { type: 'home', scale: 7 }] });
+    assert.equal(s.perScreen, 5);
+    assert.deepEqual(s.columns.map(c => c.scale), [1.15, 1]);
+    assert.equal(X.normalizeState({ perScreen: 42, columns: [] }).perScreen, 0);
 });
 
 test('auto zoom: 150% on 4K at 100% scaling, 100% when Windows already scales', () => {

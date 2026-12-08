@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.3.0
+// @version      0.4.0
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -41,6 +41,8 @@
     var WIDTHS = { s: 340, m: 400, l: 480, xl: 600 };
     var REFRESH_STEPS = [0, 60, 120, 300, 900];
     var GRID_STEPS = [1, 2, 3];
+    var SCALE_STEPS = [0.85, 1, 1.15, 1.3];
+    var SCREEN_STEPS = [0, 3, 4, 5, 6, 7, 8];
     /** Posts per row: For you shows two side by side by default. */
     function defaultGrid(type) { return type === 'home' ? 2 : 1; }
 
@@ -119,11 +121,11 @@
         var path = columnPath(type, value);
         if (!path) return null;
         return { id: newId(), type: type, value: TYPES[type].input ? String(value).trim() : '',
-            title: columnTitle(type, value), path: path, width: 'm', refresh: 0, grid: defaultGrid(type) };
+            title: columnTitle(type, value), path: path, width: 'm', refresh: 0, grid: defaultGrid(type), scale: 1 };
     }
 
     function defaultState() {
-        return { version: 1, zoom: 0, fit: true, takeover: true, columns: ['home', 'following', 'notifications', 'bookmarks'].map(function (t) {
+        return { version: 1, zoom: 0, fit: true, takeover: true, perScreen: 0, columns: ['home', 'following', 'notifications', 'bookmarks'].map(function (t) {
             return makeColumn(t, '');
         }) };
     }
@@ -132,7 +134,8 @@
     function normalizeState(raw) {
         var base = defaultState();
         if (!raw || typeof raw !== 'object' || !Array.isArray(raw.columns)) return base;
-        var out = { version: 1, zoom: 0, fit: raw.fit !== false, takeover: raw.takeover !== false, columns: [] };
+        var out = { version: 1, zoom: 0, fit: raw.fit !== false, takeover: raw.takeover !== false,
+            perScreen: SCREEN_STEPS.indexOf(Number(raw.perScreen)) >= 0 ? Number(raw.perScreen) : 0, columns: [] };
         var z = Number(raw.zoom);
         out.zoom = isFinite(z) && z >= 0.5 && z <= 3 ? Math.round(z * 100) / 100 : 0;
         var seen = {};
@@ -146,7 +149,8 @@
                 title: columnTitle(c.type, c.value), path: path,
                 width: WIDTHS[c.width] ? c.width : 'm',
                 refresh: REFRESH_STEPS.indexOf(Number(c.refresh)) >= 0 ? Number(c.refresh) : 0,
-                grid: GRID_STEPS.indexOf(Number(c.grid)) >= 0 ? Number(c.grid) : defaultGrid(c.type) });
+                grid: GRID_STEPS.indexOf(Number(c.grid)) >= 0 ? Number(c.grid) : defaultGrid(c.type),
+                scale: SCALE_STEPS.indexOf(Number(c.scale)) >= 0 ? Number(c.scale) : 1 });
         });
         return out;
     }
@@ -162,20 +166,22 @@
     }
 
     /**
-     * Grid layout for one row of X's virtualized timeline. X places every
-     * post by the sum of the heights before it, so each post of a row reports
-     * an equal share of the row's height: X's arithmetic then matches the
-     * grid and posts keep loading as you scroll.
-     * heights: content heights of the row's posts (missing ones as 0).
-     * Returns { rowHeight, shares[] } with shares summing to rowHeight.
+     * Masonry step for X's virtualized timeline. Each post goes into the
+     * shortest sub-column. X places post i at the sum of the heights the
+     * posts before it report, so each post reports how far the shortest
+     * sub-column moved: X's positions then equal the masonry tops and the
+     * right posts stay loaded while scrolling. X ignores a 0 px height, so
+     * the report is at least 1 px.
+     * bottoms: sub-column bottoms before this post. Returns the new state.
      */
-    function gridRow(heights, perRow, knownRowHeight) {
-        var rh = 0;
-        for (var i = 0; i < heights.length; i++) rh = Math.max(rh, Math.ceil(heights[i] || 0));
-        if (knownRowHeight) rh = Math.max(rh, knownRowHeight);
-        var base = Math.floor(rh / perRow), extra = rh - base * perRow, shares = [];
-        for (var j = 0; j < perRow; j++) shares.push(Math.max(1, base + (j < extra ? 1 : 0)));
-        return { rowHeight: rh, shares: shares };
+    function masonryStep(bottoms, height) {
+        var col = 0;
+        for (var i = 1; i < bottoms.length; i++) if (bottoms[i] < bottoms[col] - 0.5) col = i;
+        var top = bottoms[col];
+        var next = bottoms.slice();
+        next[col] = top + Math.max(0, Math.ceil(height || 0));
+        var before = Math.min.apply(null, bottoms), after = Math.min.apply(null, next);
+        return { col: col, top: top, report: Math.max(1, after - before), bottoms: next };
     }
 
     /** Zoom for the deck: stored value, or a guess from the screen size. */
@@ -191,7 +197,7 @@
         module.exports = { columnPath: columnPath, samePlace: samePlace, shouldOpenDeck: shouldOpenDeck, columnTitle: columnTitle, makeColumn: makeColumn,
             normalizeState: normalizeState, defaultState: defaultState, autoZoom: autoZoom, TYPES: TYPES,
             WIDTHS: WIDTHS, REFRESH_STEPS: REFRESH_STEPS, GRID_STEPS: GRID_STEPS, defaultGrid: defaultGrid,
-            gridRow: gridRow };
+            masonryStep: masonryStep, SCALE_STEPS: SCALE_STEPS, SCREEN_STEPS: SCREEN_STEPS };
         return;
     }
 
@@ -236,11 +242,13 @@
         if (window.name !== FRAME_PREFIX + 'compose') startGrid();
     }
 
-    /** Lays X's timeline out in rows of 2 or 3 posts (see gridRow). */
+    /** Lays X's timeline out as 2 or 3 masonry sub-columns (see masonryStep). */
     function startGrid() {
-        var rowHeights = {};
         var queued = false;
         var active = 1;
+        var heights = {};   // data-index -> content height
+        var keys = {};      // data-index -> post key, to notice X inserting posts at the top
+        var states = {};    // data-index -> sub-column bottoms after that post
         var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
         var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
         function perRow() {
@@ -254,9 +262,11 @@
         function put(li, prop, value) {
             if (li.style.getPropertyValue(prop) !== value) li.style.setProperty(prop, value);
         }
-        function contentHeight(li) {
-            return li && li.firstElementChild ? li.firstElementChild.getBoundingClientRect().height : 0;
+        function keyOf(li) {
+            var a = li.querySelector('a[href*="/status/"]');
+            return a ? a.getAttribute('href') : (li.textContent || '').slice(0, 40);
         }
+        function reset() { heights = {}; keys = {}; states = {}; }
         function clear() {
             var all = document.querySelectorAll('main ul > li[data-xg-col]');
             for (var i = 0; i < all.length; i++) {
@@ -265,7 +275,7 @@
                 all[i].style.removeProperty('--xg-y');
                 all[i].removeAttribute('data-xg-col');
             }
-            rowHeights = {};
+            reset();
         }
         function layout() {
             queued = false;
@@ -274,39 +284,46 @@
             if (k < 2) return;
             var ul = document.querySelector('main ul:has(> li[data-index])');
             if (!ul) return;
-            var byIndex = {};
+            var byIndex = {}, list = [];
             var kids = ul.children;
             for (var i = 0; i < kids.length; i++) {
                 var n = parseInt(kids[i].getAttribute('data-index'), 10);
-                if (!isNaN(n)) byIndex[n] = kids[i];
+                if (isNaN(n)) continue;
+                byIndex[n] = kids[i];
+                list.push(n);
             }
-            for (var key in byIndex) {
-                var idx = Number(key), li = byIndex[key];
-                if (ro && seen && li.firstElementChild && !seen.has(li.firstElementChild)) {
-                    seen.add(li.firstElementChild);
-                    ro.observe(li.firstElementChild);
-                }
-                var start = idx - (idx % k), col = idx % k, heights = [], complete = true;
-                for (var j = 0; j < k; j++) {
-                    var m = byIndex[start + j];
-                    heights.push(m ? contentHeight(m) : 0);
-                    if (!m) complete = false;
-                }
-                var row = gridRow(heights, k, complete ? 0 : rowHeights[start]);
-                if (complete) rowHeights[start] = row.rowHeight;
-                put(li, 'height', row.shares[col] + 'px');
-                put(li, '--xg-x', (col * 100) + '%');
-                if (li.getAttribute('data-xg-col') !== String(col)) li.setAttribute('data-xg-col', String(col));
-                var first = byIndex[start];
-                var y = first ? ty(first) : null;
-                if (y == null) {
-                    var own = ty(li);
-                    if (own != null) {
-                        y = own;
-                        for (var q = 0; q < col; q++) y -= row.shares[q];
+            if (!list.length) return;
+            list.sort(function (a, b) { return a - b; });
+            // Posts inserted at the top shift every index: start over.
+            for (var c = 0; c < list.length; c++) {
+                var key = keyOf(byIndex[list[c]]);
+                if (keys[list[c]] && keys[list[c]] !== key) { reset(); break; }
+            }
+            var first = list[0], last = list[list.length - 1];
+            var state = first === 0 ? null : states[first - 1];
+            if (!state) {
+                var seed = first === 0 ? 0 : (ty(byIndex[first]) || 0);
+                state = [];
+                for (var z = 0; z < k; z++) state.push(seed);
+            }
+            for (var idx = first; idx <= last; idx++) {
+                var li = byIndex[idx];
+                if (li) {
+                    if (ro && seen && li.firstElementChild && !seen.has(li.firstElementChild)) {
+                        seen.add(li.firstElementChild);
+                        ro.observe(li.firstElementChild);
                     }
+                    heights[idx] = li.firstElementChild ? li.firstElementChild.getBoundingClientRect().height : 0;
+                    keys[idx] = keyOf(li);
                 }
-                if (y != null) put(li, '--xg-y', y + 'px');
+                var step = masonryStep(state, heights[idx] || 0);
+                states[idx] = step.bottoms;
+                state = step.bottoms;
+                if (!li) continue;
+                put(li, 'height', step.report + 'px');
+                put(li, '--xg-x', (step.col * 100) + '%');
+                put(li, '--xg-y', step.top + 'px');
+                if (li.getAttribute('data-xg-col') !== String(step.col)) li.setAttribute('data-xg-col', String(step.col));
             }
         }
         function schedule() {
@@ -371,6 +388,7 @@
         spark: 'M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9zM19 16.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
         link: 'M10 13.5a4.5 4.5 0 006.4.4l3-3a4.5 4.5 0 00-6.4-6.4l-1.5 1.5M14 10.5a4.5 4.5 0 00-6.4-.4l-3 3a4.5 4.5 0 006.4 6.4l1.5-1.5',
         plus: 'M12 5v14M5 12h14',
+        minus: 'M5 12h14',
         back: 'M14.5 18l-6-6 6-6',
         top: 'M12 19V6M6 11.5l6-6 6 6',
         refresh: 'M20 12a8 8 0 11-2.6-5.9L20 8.5M20 3.5v5h-5',
@@ -460,8 +478,19 @@
         var z = this.zoom();
         document.documentElement.style.setProperty('--xd-zoom', String(z));
         this.app.style.zoom = String(z);
-        this.app.classList.toggle('is-fit', !!this.state.fit);
+        // Columns on screen: N single columns fill the visible width exactly.
+        var n = this.state.perScreen;
+        this.unit = n ? Math.max(260, Math.floor((window.innerWidth / z - 61) / n)) : 0;
+        this.app.classList.toggle('is-fit', !!this.state.fit && !n);
         for (var id in this.cols) this.sizeColumn(this.cols[id]);
+        if (this.zoomLabel) this.zoomLabel.textContent = Math.round(z * 100) + '%';
+    };
+
+    Deck.prototype.stepZoom = function (dir) {
+        var z = Math.round(this.zoom() * 100) + dir * 10;
+        this.state.zoom = Math.max(75, Math.min(200, z)) / 100;
+        this.save();
+        this.applyZoom();
     };
 
     Deck.prototype.buildRail = function () {
@@ -477,6 +506,18 @@
         var add = iconButton('plus', 'Add column');
         add.addEventListener('click', function () { self.togglePanel('add'); });
         rail.appendChild(add);
+        var zoomBox = el('div', 'xd-zoom');
+        var zin = iconButton('plus', 'Zoom in', 'xd-zoom-btn');
+        var zout = iconButton('minus', 'Zoom out', 'xd-zoom-btn');
+        this.zoomLabel = el('button', 'xd-zoom-label', '100%');
+        this.zoomLabel.type = 'button';
+        this.zoomLabel.title = 'Zoom – click for automatic';
+        zin.addEventListener('click', function () { self.stepZoom(1); });
+        zout.addEventListener('click', function () { self.stepZoom(-1); });
+        this.zoomLabel.addEventListener('click', function () { self.state.zoom = 0; self.save(); self.applyZoom(); });
+        zoomBox.appendChild(zin);
+        zoomBox.appendChild(this.zoomLabel);
+        zoomBox.appendChild(zout);
         var refresh = iconButton('refresh', 'Refresh all columns');
         refresh.addEventListener('click', function () {
             for (var id in self.cols) self.refreshColumn(self.cols[id], true);
@@ -486,6 +527,7 @@
         rail.appendChild(this.navList);
         var spacer = el('div', 'xd-rail-space');
         rail.appendChild(spacer);
+        rail.appendChild(zoomBox);
         var settings = iconButton('sliders', 'Deck settings');
         settings.addEventListener('click', function () { self.togglePanel('settings'); });
         rail.appendChild(settings);
@@ -542,7 +584,11 @@
         var titles = el('div', 'xd-col-titles');
         rt.titleEl = el('div', 'xd-col-title', col.title);
         rt.subEl = el('div', 'xd-col-sub', TYPES[col.type].input ? TYPES[col.type].label : '');
-        titles.appendChild(rt.titleEl);
+        var titleRow = el('div', 'xd-col-titlerow');
+        titleRow.appendChild(rt.titleEl);
+        rt.spanEl = el('span', 'xd-span');
+        titleRow.appendChild(rt.spanEl);
+        titles.appendChild(titleRow);
         titles.appendChild(rt.subEl);
         head.appendChild(titles);
         rt.backBtn = iconButton('back', 'Back', 'xd-back');
@@ -600,9 +646,22 @@
         return rt;
     };
 
+    /** A column with 2 posts per row is two columns wide, so every sub-column matches the others. */
     Deck.prototype.sizeColumn = function (rt) {
-        var w = WIDTHS[rt.col.width] || WIDTHS.m;
+        var span = rt.col.grid || 1;
+        var w = (this.state.perScreen ? this.unit : (WIDTHS[rt.col.width] || WIDTHS.m)) * span;
         rt.root.style.setProperty('--xd-w', w + 'px');
+        rt.root.style.setProperty('--xd-span', String(span));
+        rt.root.classList.toggle('is-wide', span > 1);
+        if (rt.spanEl) rt.spanEl.textContent = span > 1 ? span + '×' : '';
+    };
+
+    /** Text size inside one column (CSS zoom of the X page). */
+    Deck.prototype.applyScale = function (rt) {
+        var doc = this.frameDoc(rt);
+        if (!doc || !doc.documentElement) return;
+        var want = rt.col.scale && rt.col.scale !== 1 ? String(rt.col.scale) : '';
+        if (doc.documentElement.style.zoom !== want) doc.documentElement.style.zoom = want;
     };
 
     Deck.prototype.applyOrder = function () {
@@ -643,6 +702,7 @@
         rt.root.classList.add('is-loaded');
         this.selectTab(rt);
         this.applyGrid(rt);
+        this.applyScale(rt);
     };
 
     /** Grid only on the column's own page, not when a post is open in it. */
@@ -707,6 +767,7 @@
             if (rt.settling && now - rt.loadedAt >= 6000) rt.settling = false;
             this.keepTab(rt, now);
             this.applyGrid(rt);
+            this.applyScale(rt);
             if (rt.col.refresh && now - rt.lastRefresh >= rt.col.refresh * 1000) {
                 rt.lastRefresh = now;
                 this.refreshColumn(rt, false);
@@ -984,7 +1045,12 @@
         }));
         m.appendChild(el('div', 'xd-menu-label', 'Posts per row'));
         m.appendChild(this.segmented(GRID_STEPS, ['1', '2', '3'], rt.col.grid || 1, function (v) {
-            rt.col.grid = v; self.save(); self.applyGrid(rt);
+            rt.col.grid = v; self.save(); self.applyGrid(rt); self.sizeColumn(rt);
+            setTimeout(function () { self.revealColumn(rt.col.id, false); }, 320);
+        }));
+        m.appendChild(el('div', 'xd-menu-label', 'Text size'));
+        m.appendChild(this.segmented(SCALE_STEPS, ['85%', '100%', '115%', '130%'], rt.col.scale || 1, function (v) {
+            rt.col.scale = v; self.save(); self.applyScale(rt);
         }));
         m.appendChild(el('div', 'xd-menu-label', 'Auto-refresh'));
         m.appendChild(this.segmented(REFRESH_STEPS, ['Off', '1m', '2m', '5m', '15m'], rt.col.refresh, function (v) {
@@ -1175,6 +1241,14 @@
         trow.appendChild(tsw);
         p.appendChild(trow);
 
+        var scr = el('div', 'xd-set');
+        scr.appendChild(el('div', 'xd-set-label', 'Columns on screen'));
+        scr.appendChild(this.segmented(SCREEN_STEPS, ['Auto', '3', '4', '5', '6', '7', '8'], this.state.perScreen || 0, function (v) {
+            self.state.perScreen = v; self.save(); self.applyZoom();
+        }));
+        scr.appendChild(el('div', 'xd-set-note', 'How many single columns fill the screen. A 2-per-row column counts as two.'));
+        p.appendChild(scr);
+
         var allw = el('div', 'xd-set');
         allw.appendChild(el('div', 'xd-set-label', 'Width of every column'));
         allw.appendChild(this.segmented(['s', 'm', 'l', 'xl'], ['S', 'M', 'L', 'XL'], null, function (v) {
@@ -1292,7 +1366,18 @@
         '.xd-col { position: relative; flex: 0 0 var(--xd-w, 400px); width: var(--xd-w, 400px); display: flex; flex-direction: column;',
         '  border-right: 1px solid var(--xd-line); background: var(--xd-bg); min-height: 0;',
         '  transition: flex-basis .3s cubic-bezier(.2, .8, .2, 1), width .3s cubic-bezier(.2, .8, .2, 1), opacity .3s ease, transform .35s cubic-bezier(.2, .8, .2, 1); }',
-        '.xd-app.is-fit .xd-col { flex: 1 0 var(--xd-w, 400px); }',
+        '.xd-app.is-fit .xd-col { flex: var(--xd-span, 1) 0 var(--xd-w, 400px); }',
+        '.xd-col-titlerow { display: flex; align-items: center; gap: 8px; min-width: 0; }',
+        '.xd-span { flex: none; padding: 1px 8px; border-radius: 9999px; font-size: 12px; font-weight: 800; color: #fff;',
+        '  background: var(--xd-grad); box-shadow: 0 2px 8px rgba(29, 155, 240, .35); }',
+        '.xd-span:empty { display: none; }',
+        '.xd-zoom { display: flex; flex-direction: column; align-items: center; gap: 0; margin-bottom: 6px; padding: 4px 0;',
+        '  border-radius: 9999px; background: var(--xd-raise); border: 1px solid var(--xd-line); }',
+        '.xd-zoom-btn { width: 32px; height: 32px; }',
+        '.xd-zoom-btn .xd-ico { width: 16px; height: 16px; }',
+        '.xd-zoom-label { border: 0; background: transparent; color: var(--xd-blue); font: 800 11px/1 inherit; padding: 4px 0;',
+        '  cursor: pointer; font-variant-numeric: tabular-nums; }',
+        '.xd-set .xd-seg { flex-wrap: nowrap; }',
         '.xd-col.is-entering { opacity: 0; transform: translateY(18px) scale(.98); }',
         '.xd-col.is-leaving { opacity: 0; transform: scale(.96); flex-basis: 0 !important; width: 0; min-width: 0; overflow: hidden; border: 0; }',
         '.xd-app.is-dragging .xd-frame { pointer-events: none; }',

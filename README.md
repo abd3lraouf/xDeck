@@ -8,10 +8,16 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
 - **Real X in every column.** Each column is a normal x.com page, so replying, liking, reposting, media, videos and threads all work as on X. The deck hides X's own bottom bar, left icon bar and logo row inside columns.
 - **4K-ready:**
   - Auto zoom picks 150% on a 4K screen at 100% Windows scaling.
-  - A zoom slider runs from 75% to 200%.
+  - A zoom slider runs from 75% to 200%, and the rail has − / + buttons (10% a step); click the percentage to go back to automatic.
   - "Fill the screen" stretches the columns to use the full width.
+  - **Columns on screen** (Settings): pick 3 to 8 and that many single columns fill the screen exactly; scroll sideways for the rest. A 2-per-row column counts as two.
+  - **Text size** per column (column menu): 85%, 100%, 115% or 130%.
   - Each column can be S, M, L or XL.
-- **Posts per row:** show 1, 2 or 3 posts side by side in a column (1 2 / 3 4, not the same post twice). **For you** uses 2 by default; every other column starts with 1. Scrolling and loading more posts work as normal, because each post tells X an equal share of its row's height so X's own positions match the grid. It applies only on the column's start page; a post opened inside the column shows normally.
+- **Posts per row:** show 1, 2 or 3 posts side by side in a column (not the same post twice). **For you** uses 2 by default; every other column starts with 1.
+  - Posts keep their natural height and stack like bricks: each new post goes under the shorter side, so there are no empty gaps.
+  - A column with 2 per row is twice as wide (a "2×" badge in its header), so each of its halves is exactly as wide as a normal column.
+  - Scrolling and loading more posts work as normal: each post tells X how far the shorter side grew, so X's own positions match the layout.
+  - It applies only on the column's start page; a post opened inside the column shows normally.
 - **Per-column controls:** Back (when you open a post inside a column), scroll to top, refresh, open in a new tab, remove.
 - **Auto-refresh** per column: off, 1, 2, 5 or 15 minutes. It refreshes only when the column is idle at the top, so it never moves what you are reading. A green dot marks live columns.
 - **Drag a column by its header** to reorder it. The column lifts with a glow and follows the mouse, the other columns slide aside, and a glowing slot shows where it will land. On release it settles with a spring. The deck scrolls sideways near the edges. This uses CSS order, so the columns never reload.
@@ -50,7 +56,7 @@ Every column runs a full X web app, roughly 150–300 MB each. Eight columns is 
 node tests/model.test.cjs
 ```
 
-The tests cover column URLs and input checks (custom pages must stay on x.com and can't open the deck inside itself), same-page detection, the cleanup of stored settings, and the auto zoom.
+The tests cover column URLs and input checks (custom pages must stay on x.com and can't open the deck inside itself), same-page detection, the cleanup of stored settings, the brick layout, and the auto zoom.
 
 ## Related projects
 
