@@ -1,0 +1,56 @@
+# xDeck – multi-column X dashboard
+
+A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **https://x.com/i/xdeck** and see timelines, notifications, searches, lists and profiles side by side. It is built for wide and 4K screens.
+
+## Features
+
+- **Columns:** For you, Following, Notifications, Mentions, Search (latest posts), List, Profile, Bookmarks, Explore, Messages, Grok, or any x.com page.
+- **Real X in every column.** Each column is a normal x.com page, so replying, liking, reposting, media, videos and threads all work as on X. The deck hides X's own bottom bar, left icon bar and logo row inside columns.
+- **4K-ready:**
+  - Auto zoom picks 150% on a 4K screen at 100% Windows scaling.
+  - A zoom slider runs from 75% to 200%.
+  - "Fill the screen" stretches the columns to use the full width.
+  - Each column can be S, M, L or XL.
+- **Per-column controls:** Back (when you open a post inside a column), scroll to top, refresh, open in a new tab, remove.
+- **Auto-refresh** per column: off, 1, 2, 5 or 15 minutes. It refreshes only when the column is idle at the top, so it never moves what you are reading. A green dot marks live columns.
+- **Drag a column by its header** to reorder it. This uses CSS order, so the columns never reload.
+- **New post** opens X's own composer floating over the deck. Esc or a click outside closes it.
+- **Gentle loading.** Columns load one after another, with shimmering placeholders, instead of starting every X app at once.
+- **No dialogs or browser prompts.** Everything happens in side panels and small menus.
+- **Works with xLoader** v1.0.51 or newer: download buttons appear in every column.
+
+## Install
+
+1. Install [Tampermonkey](https://www.tampermonkey.net/).
+2. Open https://raw.githubusercontent.com/abd3lraouf/xDeck/main/xDeck.user.js and click **Install**. Tampermonkey then updates it by itself.
+3. Go to **https://x.com/i/xdeck**, or use the Tampermonkey menu item **Open xDeck** on any x.com page.
+
+## How it works, and why it is safe
+
+X serves its pages with `X-Frame-Options: SAMEORIGIN` and `Content-Security-Policy: frame-ancestors 'self' https://x.com …`, so X already allows x.com to frame x.com.
+
+- On `x.com/i/xdeck` the script stops X's app from loading and builds the deck instead.
+- Each column is an `<iframe>` of a normal x.com page, named `xdeck:<id>`.
+- In such a frame the script only adds a few CSS rules.
+
+Comparable browser extensions such as ReDeck remove X's `Content-Security-Policy` and `X-Frame-Options` headers for all of x.com. xDeck changes no headers and needs no extension permissions.
+
+Settings stay in Tampermonkey storage (`GM_setValue`) and never leave the browser. The script makes no network requests of its own.
+
+## Memory
+
+Every column runs a full X web app, roughly 150–300 MB each. Eight columns is comfortable on a 32 GB machine.
+
+## Tests
+
+```
+node tests/model.test.cjs
+```
+
+The tests cover column URLs and input checks (custom pages must stay on x.com and can't open the deck inside itself), same-page detection, the cleanup of stored settings, and the auto zoom.
+
+## Related projects
+
+- [ReDeck](https://chromewebstore.google.com/detail/kbipcnjpdpicihheehhcmjmgdlaffbfi): a Chrome extension with the same iframe idea. It has no licence, and no code from it is used here.
+- [Open-Deck](https://github.com/kawa-nobu/Open-Deck) (MIT): an extension with the same idea.
+- [OldTweetDeck](https://github.com/dimdenGD/OldTweetDeck) (MIT): brings back the classic TweetDeck client.

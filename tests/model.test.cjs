@@ -1,0 +1,85 @@
+'use strict';
+// Model tests for xDeck: URL building, validation, stored-state cleanup.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const X = require('../xDeck.user.js');
+
+test('fixed column types map to their X pages', () => {
+    assert.equal(X.columnPath('home'), '/home');
+    assert.equal(X.columnPath('following'), '/home');
+    assert.equal(X.TYPES.following.tab, 1);
+    assert.equal(X.columnPath('notifications'), '/notifications');
+    assert.equal(X.columnPath('mentions'), '/notifications/mentions');
+    assert.equal(X.columnPath('bookmarks'), '/i/bookmarks');
+    assert.equal(X.columnPath('nope'), null);
+});
+
+test('search encodes the query and asks for the latest posts', () => {
+    assert.equal(X.columnPath('search', ' #AI from:minchoi '), '/search?q=%23AI%20from%3Aminchoi&src=typed_query&f=live');
+    assert.equal(X.columnPath('search', '   '), null);
+});
+
+test('profile accepts @handle, bare handle and profile links only', () => {
+    assert.equal(X.columnPath('profile', '@minchoi'), '/minchoi');
+    assert.equal(X.columnPath('profile', 'https://x.com/minchoi/status/1'), '/minchoi');
+    assert.equal(X.columnPath('profile', 'bad handle'), null);
+    assert.equal(X.columnPath('profile', 'waytoolonghandle_123'), null);
+    assert.equal(X.columnTitle('profile', 'minchoi'), '@minchoi');
+});
+
+test('list accepts an ID or a list link', () => {
+    assert.equal(X.columnPath('list', '1234567890'), '/i/lists/1234567890');
+    assert.equal(X.columnPath('list', 'https://x.com/i/lists/987/members'), '/i/lists/987');
+    assert.equal(X.columnPath('list', 'abc'), null);
+});
+
+test('custom pages must stay on x.com and never open the deck inside itself', () => {
+    assert.equal(X.columnPath('custom', 'https://x.com/i/communities/42'), '/i/communities/42');
+    assert.equal(X.columnPath('custom', 'twitter.com/elonmusk/media'), '/elonmusk/media');
+    assert.equal(X.columnPath('custom', '/explore/tabs/news'), '/explore/tabs/news');
+    assert.equal(X.columnPath('custom', 'https://evil.example/x.com'), null);
+    assert.equal(X.columnPath('custom', 'javascript:alert(1)'), null);
+    assert.equal(X.columnPath('custom', '//evil.example/a'), null);
+    assert.equal(X.columnPath('custom', '/i/xdeck'), null);
+    assert.equal(X.columnPath('custom', 'https://x.com/i/xdeck/'), null);
+});
+
+test('samePlace ignores X\'s extra query parts but not a different search', () => {
+    assert.equal(X.samePlace('/search?q=a%20b&src=typed_query&f=live', '/search?q=a+b&f=live'), true);
+    assert.equal(X.samePlace('/search?q=a', '/search?q=b'), false);
+    assert.equal(X.samePlace('/home', '/home/'), true);
+    assert.equal(X.samePlace('/home', '/minchoi'), false);
+});
+
+test('stored state is cleaned: bad columns dropped, values clamped, ids unique', () => {
+    const s = X.normalizeState({ zoom: 9, fit: false, columns: [
+        { id: 'a1', type: 'home', width: 'xl', refresh: 60 },
+        { id: 'a1', type: 'search', value: 'cats', width: 'huge', refresh: 7 },
+        { type: 'custom', value: 'https://evil.example/' },
+        { type: 'nope' },
+        null
+    ] });
+    assert.equal(s.zoom, 0);
+    assert.equal(s.fit, false);
+    assert.equal(s.columns.length, 2);
+    assert.equal(s.columns[0].width, 'xl');
+    assert.equal(s.columns[0].refresh, 60);
+    assert.equal(s.columns[1].width, 'm');
+    assert.equal(s.columns[1].refresh, 0);
+    assert.notEqual(s.columns[0].id, s.columns[1].id);
+    assert.equal(s.columns[1].path, '/search?q=cats&src=typed_query&f=live');
+});
+
+test('missing or broken state gives the default four columns', () => {
+    for (const raw of [null, 'x', {}, { columns: 'no' }]) {
+        const s = X.normalizeState(raw);
+        assert.deepEqual(s.columns.map(c => c.type), ['home', 'following', 'notifications', 'bookmarks']);
+    }
+});
+
+test('auto zoom: 150% on 4K at 100% scaling, 100% when Windows already scales', () => {
+    assert.equal(X.autoZoom(3840, 1), 1.5);
+    assert.equal(X.autoZoom(2560, 1.5), 1);
+    assert.equal(X.autoZoom(2560, 1), 1.25);
+    assert.equal(X.autoZoom(1920, 1), 1);
+});
