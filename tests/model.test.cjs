@@ -77,6 +77,19 @@ test('missing or broken state gives the default four columns', () => {
     }
 });
 
+test('the deck opens on x.com and /home unless turned off or Classic X was chosen in the tab', () => {
+    assert.equal(X.shouldOpenDeck('/i/xdeck', false, true), true);
+    assert.equal(X.shouldOpenDeck('/', true, false), true);
+    assert.equal(X.shouldOpenDeck('/home', true, false), true);
+    assert.equal(X.shouldOpenDeck('/home/', true, false), true);
+    assert.equal(X.shouldOpenDeck('/home', false, false), false);
+    assert.equal(X.shouldOpenDeck('/home', true, true), false);
+    assert.equal(X.shouldOpenDeck('/minchoi/status/1', true, false), false);
+    assert.equal(X.shouldOpenDeck('/notifications', true, false), false);
+    assert.equal(X.normalizeState({ columns: [], takeover: false }).takeover, false);
+    assert.equal(X.normalizeState(null).takeover, true);
+});
+
 test('auto zoom: 150% on 4K at 100% scaling, 100% when Windows already scales', () => {
     assert.equal(X.autoZoom(3840, 1), 1.5);
     assert.equal(X.autoZoom(2560, 1.5), 1);

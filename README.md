@@ -1,6 +1,6 @@
 # xDeck – multi-column X dashboard
 
-A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **https://x.com/i/xdeck** and see timelines, notifications, searches, lists and profiles side by side. It is built for wide and 4K screens.
+A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** as usual and see timelines, notifications, searches, lists and profiles side by side. It is built for wide and 4K screens.
 
 ## Features
 
@@ -23,13 +23,15 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **https://x
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/).
 2. Open https://raw.githubusercontent.com/abd3lraouf/xDeck/main/xDeck.user.js and click **Install**. Tampermonkey then updates it by itself.
-3. Go to **https://x.com/i/xdeck**, or use the Tampermonkey menu item **Open xDeck** on any x.com page.
+3. Open **x.com**. The deck replaces the Home page; links to posts and profiles still open normally.
+
+**Classic X:** the last button in the rail switches the current tab back to normal X until you close the tab. To get the deck back, use the Tampermonkey menu item **Open xDeck** or open a new tab. To show the deck only at **https://x.com/i/xdeck**, turn off *Open the deck on x.com* in the deck settings.
 
 ## How it works, and why it is safe
 
 X serves its pages with `X-Frame-Options: SAMEORIGIN` and `Content-Security-Policy: frame-ancestors 'self' https://x.com …`, so X already allows x.com to frame x.com.
 
-- On `x.com/i/xdeck` the script stops X's app from loading and builds the deck instead.
+- On `x.com`, `x.com/home` and `x.com/i/xdeck` the script stops X's app from loading and builds the deck instead.
 - Each column is an `<iframe>` of a normal x.com page, named `xdeck:<id>`.
 - In such a frame the script only adds a few CSS rules.
 

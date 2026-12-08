@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.1.0
-// @description  TweetDeck-style multi-column dashboard for X at x.com/i/xdeck. Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
+// @version      0.2.0
+// @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -33,6 +33,7 @@
     var DECK_PATH = '/i/xdeck';
     var FRAME_PREFIX = 'xdeck:';
     var STORE_KEY = 'xdeck.state.v1';
+    var CLASSIC_KEY = 'xdeck.classic';
 
     var isTop = typeof window !== 'undefined' && window.top === window.self;
 
@@ -119,7 +120,7 @@
     }
 
     function defaultState() {
-        return { version: 1, zoom: 0, fit: true, columns: ['home', 'following', 'notifications', 'bookmarks'].map(function (t) {
+        return { version: 1, zoom: 0, fit: true, takeover: true, columns: ['home', 'following', 'notifications', 'bookmarks'].map(function (t) {
             return makeColumn(t, '');
         }) };
     }
@@ -128,7 +129,7 @@
     function normalizeState(raw) {
         var base = defaultState();
         if (!raw || typeof raw !== 'object' || !Array.isArray(raw.columns)) return base;
-        var out = { version: 1, zoom: 0, fit: raw.fit !== false, columns: [] };
+        var out = { version: 1, zoom: 0, fit: raw.fit !== false, takeover: raw.takeover !== false, columns: [] };
         var z = Number(raw.zoom);
         out.zoom = isFinite(z) && z >= 0.5 && z <= 3 ? Math.round(z * 100) / 100 : 0;
         var seen = {};
@@ -146,6 +147,16 @@
         return out;
     }
 
+    /**
+     * Does this top-level page show the deck? x.com/i/xdeck always; x.com and
+     * x.com/home too, unless the setting is off or this tab chose Classic X.
+     */
+    function shouldOpenDeck(path, takeover, classic) {
+        var p = String(path || '').replace(/\/+$/, '');
+        if (p === DECK_PATH) return true;
+        return (p === '' || p === '/home') && takeover !== false && !classic;
+    }
+
     /** Zoom for the deck: stored value, or a guess from the screen size. */
     function autoZoom(innerWidth, dpr) {
         var physical = innerWidth * (dpr || 1);
@@ -156,7 +167,7 @@
 
     // Export for tests (Node vm). Harmless in the browser.
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { columnPath: columnPath, samePlace: samePlace, columnTitle: columnTitle, makeColumn: makeColumn,
+        module.exports = { columnPath: columnPath, samePlace: samePlace, shouldOpenDeck: shouldOpenDeck, columnTitle: columnTitle, makeColumn: makeColumn,
             normalizeState: normalizeState, defaultState: defaultState, autoZoom: autoZoom, TYPES: TYPES,
             WIDTHS: WIDTHS, REFRESH_STEPS: REFRESH_STEPS };
         return;
@@ -357,11 +368,11 @@
         var settings = iconButton('sliders', 'Deck settings');
         settings.addEventListener('click', function () { self.togglePanel('settings'); });
         rail.appendChild(settings);
-        var exit = el('a', 'xd-ibtn');
-        exit.href = '/home';
-        exit.title = 'Back to x.com';
-        exit.setAttribute('aria-label', 'Back to x.com');
-        exit.appendChild(icon('external'));
+        var exit = iconButton('external', 'Classic X (this tab)');
+        exit.addEventListener('click', function () {
+            try { sessionStorage.setItem(CLASSIC_KEY, '1'); } catch (e) { /* ignore */ }
+            location.assign('/home');
+        });
         rail.appendChild(exit);
         return rail;
     };
@@ -918,6 +929,18 @@
         frow.appendChild(sw);
         p.appendChild(frow);
 
+        var trow = el('label', 'xd-set xd-switch-row');
+        var tt = el('div', '');
+        tt.appendChild(el('div', 'xd-set-label', 'Open the deck on x.com'));
+        tt.appendChild(el('div', 'xd-set-note', 'x.com and x.com/home show the deck. Off: only x.com/i/xdeck does.'));
+        var tsw = el('input', 'xd-switch');
+        tsw.type = 'checkbox';
+        tsw.checked = this.state.takeover !== false;
+        tsw.addEventListener('change', function () { self.state.takeover = tsw.checked; self.save(); });
+        trow.appendChild(tt);
+        trow.appendChild(tsw);
+        p.appendChild(trow);
+
         var allw = el('div', 'xd-set');
         allw.appendChild(el('div', 'xd-set-label', 'Width of every column'));
         allw.appendChild(this.segmented(['s', 'm', 'l', 'xl'], ['S', 'M', 'L', 'XL'], null, function (v) {
@@ -1171,10 +1194,24 @@
     ].join('\n');
 
     // ------------------------------------------------------------------ boot (last: needs everything above)
-    var here = location.pathname.replace(/\/+$/, '');
-    if (isTop && here === DECK_PATH) bootDeck();
+    var classic = false;
+    try { classic = sessionStorage.getItem(CLASSIC_KEY) === '1'; } catch (e) { classic = false; }
+    if (isTop && location.pathname.replace(/\/+$/, '') === DECK_PATH) {
+        // Asking for the deck by address ends Classic X in this tab.
+        try { sessionStorage.removeItem(CLASSIC_KEY); } catch (e) { /* ignore */ }
+        classic = false;
+    }
+    var takeover = true;
+    try {
+        var saved = JSON.parse(GM_getValue(STORE_KEY, 'null'));
+        takeover = !saved || saved.takeover !== false;
+    } catch (e) { takeover = true; }
+    if (isTop && shouldOpenDeck(location.pathname, takeover, classic)) bootDeck();
     else if (!isTop && String(window.name).indexOf(FRAME_PREFIX) === 0) bootColumn();
     else if (isTop && typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Open xDeck', function () { location.assign(DECK_PATH); });
+        GM_registerMenuCommand('Open xDeck', function () {
+            try { sessionStorage.removeItem(CLASSIC_KEY); } catch (e) { /* ignore */ }
+            location.assign(takeover ? '/home' : DECK_PATH);
+        });
     }
 })();
