@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.2.0
+// @version      0.3.0
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -40,6 +40,9 @@
     // ------------------------------------------------------------------ model
     var WIDTHS = { s: 340, m: 400, l: 480, xl: 600 };
     var REFRESH_STEPS = [0, 60, 120, 300, 900];
+    var GRID_STEPS = [1, 2, 3];
+    /** Posts per row: For you shows two side by side by default. */
+    function defaultGrid(type) { return type === 'home' ? 2 : 1; }
 
     var TYPES = {
         home:          { label: 'For you',       icon: 'home',     path: '/home', tab: 0 },
@@ -116,7 +119,7 @@
         var path = columnPath(type, value);
         if (!path) return null;
         return { id: newId(), type: type, value: TYPES[type].input ? String(value).trim() : '',
-            title: columnTitle(type, value), path: path, width: 'm', refresh: 0 };
+            title: columnTitle(type, value), path: path, width: 'm', refresh: 0, grid: defaultGrid(type) };
     }
 
     function defaultState() {
@@ -142,7 +145,8 @@
             out.columns.push({ id: id, type: c.type, value: TYPES[c.type].input ? String(c.value).trim() : '',
                 title: columnTitle(c.type, c.value), path: path,
                 width: WIDTHS[c.width] ? c.width : 'm',
-                refresh: REFRESH_STEPS.indexOf(Number(c.refresh)) >= 0 ? Number(c.refresh) : 0 });
+                refresh: REFRESH_STEPS.indexOf(Number(c.refresh)) >= 0 ? Number(c.refresh) : 0,
+                grid: GRID_STEPS.indexOf(Number(c.grid)) >= 0 ? Number(c.grid) : defaultGrid(c.type) });
         });
         return out;
     }
@@ -157,6 +161,23 @@
         return (p === '' || p === '/home') && takeover !== false && !classic;
     }
 
+    /**
+     * Grid layout for one row of X's virtualized timeline. X places every
+     * post by the sum of the heights before it, so each post of a row reports
+     * an equal share of the row's height: X's arithmetic then matches the
+     * grid and posts keep loading as you scroll.
+     * heights: content heights of the row's posts (missing ones as 0).
+     * Returns { rowHeight, shares[] } with shares summing to rowHeight.
+     */
+    function gridRow(heights, perRow, knownRowHeight) {
+        var rh = 0;
+        for (var i = 0; i < heights.length; i++) rh = Math.max(rh, Math.ceil(heights[i] || 0));
+        if (knownRowHeight) rh = Math.max(rh, knownRowHeight);
+        var base = Math.floor(rh / perRow), extra = rh - base * perRow, shares = [];
+        for (var j = 0; j < perRow; j++) shares.push(Math.max(1, base + (j < extra ? 1 : 0)));
+        return { rowHeight: rh, shares: shares };
+    }
+
     /** Zoom for the deck: stored value, or a guess from the screen size. */
     function autoZoom(innerWidth, dpr) {
         var physical = innerWidth * (dpr || 1);
@@ -169,7 +190,8 @@
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = { columnPath: columnPath, samePlace: samePlace, shouldOpenDeck: shouldOpenDeck, columnTitle: columnTitle, makeColumn: makeColumn,
             normalizeState: normalizeState, defaultState: defaultState, autoZoom: autoZoom, TYPES: TYPES,
-            WIDTHS: WIDTHS, REFRESH_STEPS: REFRESH_STEPS };
+            WIDTHS: WIDTHS, REFRESH_STEPS: REFRESH_STEPS, GRID_STEPS: GRID_STEPS, defaultGrid: defaultGrid,
+            gridRow: gridRow };
         return;
     }
 
@@ -184,7 +206,13 @@
             // X's own left icon bar (tablet layout) – the deck has a rail already
             'div.hidden:has(> div nav[aria-label="Primary"]), div.hidden:has(> div > div > nav) { display: none !important; }',
             // let the timeline use the whole column instead of X's 600 px
-            ':has(main), main { --x-main-column-width: 100% !important; }'
+            ':has(main), main { --x-main-column-width: 100% !important; --x-timeline-max-width: 100% !important; }',
+            // grid: several posts per row (data-xdeck-grid is set by the deck)
+            'html[data-xdeck-grid="2"] main ul > li[data-xg-col] { width: 50% !important; }',
+            'html[data-xdeck-grid="3"] main ul > li[data-xg-col] { width: 33.3333% !important; }',
+            'html[data-xdeck-grid] main ul > li[data-xg-col] { transform: translate(var(--xg-x, 0px), var(--xg-y, 0px)) !important;',
+            '  transition: opacity .25s ease; }',
+            'html[data-xdeck-grid] main ul > li[data-xg-col]:not([data-xg-col="0"]) > * { box-shadow: inset 1px 0 0 rgb(47, 51, 54); }'
         ];
         if (window.name === FRAME_PREFIX + 'compose') {
             css = css.concat([
@@ -205,6 +233,99 @@
         if (!add()) document.addEventListener('readystatechange', function once() {
             if (add()) document.removeEventListener('readystatechange', once);
         });
+        if (window.name !== FRAME_PREFIX + 'compose') startGrid();
+    }
+
+    /** Lays X's timeline out in rows of 2 or 3 posts (see gridRow). */
+    function startGrid() {
+        var rowHeights = {};
+        var queued = false;
+        var active = 1;
+        var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+        var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+        function perRow() {
+            var v = parseInt(document.documentElement && document.documentElement.getAttribute('data-xdeck-grid'), 10);
+            return GRID_STEPS.indexOf(v) > 0 ? v : 1;
+        }
+        function ty(li) {
+            var m = /translateY\((-?[\d.]+)px\)/.exec(li.style.transform || '');
+            return m ? parseFloat(m[1]) : null;
+        }
+        function put(li, prop, value) {
+            if (li.style.getPropertyValue(prop) !== value) li.style.setProperty(prop, value);
+        }
+        function contentHeight(li) {
+            return li && li.firstElementChild ? li.firstElementChild.getBoundingClientRect().height : 0;
+        }
+        function clear() {
+            var all = document.querySelectorAll('main ul > li[data-xg-col]');
+            for (var i = 0; i < all.length; i++) {
+                all[i].style.removeProperty('height');
+                all[i].style.removeProperty('--xg-x');
+                all[i].style.removeProperty('--xg-y');
+                all[i].removeAttribute('data-xg-col');
+            }
+            rowHeights = {};
+        }
+        function layout() {
+            queued = false;
+            var k = perRow();
+            if (k !== active) { clear(); active = k; }
+            if (k < 2) return;
+            var ul = document.querySelector('main ul:has(> li[data-index])');
+            if (!ul) return;
+            var byIndex = {};
+            var kids = ul.children;
+            for (var i = 0; i < kids.length; i++) {
+                var n = parseInt(kids[i].getAttribute('data-index'), 10);
+                if (!isNaN(n)) byIndex[n] = kids[i];
+            }
+            for (var key in byIndex) {
+                var idx = Number(key), li = byIndex[key];
+                if (ro && seen && li.firstElementChild && !seen.has(li.firstElementChild)) {
+                    seen.add(li.firstElementChild);
+                    ro.observe(li.firstElementChild);
+                }
+                var start = idx - (idx % k), col = idx % k, heights = [], complete = true;
+                for (var j = 0; j < k; j++) {
+                    var m = byIndex[start + j];
+                    heights.push(m ? contentHeight(m) : 0);
+                    if (!m) complete = false;
+                }
+                var row = gridRow(heights, k, complete ? 0 : rowHeights[start]);
+                if (complete) rowHeights[start] = row.rowHeight;
+                put(li, 'height', row.shares[col] + 'px');
+                put(li, '--xg-x', (col * 100) + '%');
+                if (li.getAttribute('data-xg-col') !== String(col)) li.setAttribute('data-xg-col', String(col));
+                var first = byIndex[start];
+                var y = first ? ty(first) : null;
+                if (y == null) {
+                    var own = ty(li);
+                    if (own != null) {
+                        y = own;
+                        for (var q = 0; q < col; q++) y -= row.shares[q];
+                    }
+                }
+                if (y != null) put(li, '--xg-y', y + 'px');
+            }
+        }
+        function schedule() {
+            if (queued) return;
+            queued = true;
+            requestAnimationFrame(layout);
+        }
+        var mo = new MutationObserver(schedule);
+        var watch = function () {
+            if (!document.documentElement) return false;
+            mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
+                attributeFilter: ['style', 'data-xdeck-grid'] });
+            return true;
+        };
+        if (!watch()) document.addEventListener('readystatechange', function once() {
+            if (watch()) document.removeEventListener('readystatechange', once);
+        });
+        window.addEventListener('scroll', schedule, { passive: true });
+        window.addEventListener('resize', schedule);
     }
 
     // ------------------------------------------------------------------ deck
@@ -412,7 +533,6 @@
         var root = el('section', 'xd-col' + (animate && !reducedMotion() ? ' is-entering' : ''));
         root.setAttribute('data-id', col.id);
         var head = el('header', 'xd-col-head');
-        head.draggable = true;
         var grip = el('span', 'xd-grip');
         grip.appendChild(icon('grip'));
         head.appendChild(grip);
@@ -467,7 +587,7 @@
         frame.addEventListener('load', function () { self.onFrameLoad(rt); });
         root.addEventListener('mouseenter', function () { rt.hover = true; });
         root.addEventListener('mouseleave', function () { rt.hover = false; });
-        this.bindDrag(rt, head, root);
+        this.bindDrag(rt, head);
         rt.root = root;
         rt.frame = frame;
         this.cols[col.id] = rt;
@@ -522,6 +642,19 @@
         rt.tabDone = false;
         rt.root.classList.add('is-loaded');
         this.selectTab(rt);
+        this.applyGrid(rt);
+    };
+
+    /** Grid only on the column's own page, not when a post is open in it. */
+    Deck.prototype.applyGrid = function (rt) {
+        var doc = this.frameDoc(rt);
+        if (!doc || !doc.documentElement) return;
+        var k = rt.col.grid || 1;
+        var want = k > 1 && !rt.root.classList.contains('is-away') ? String(k) : null;
+        var have = doc.documentElement.getAttribute('data-xdeck-grid');
+        if (want === have) return;
+        if (want) doc.documentElement.setAttribute('data-xdeck-grid', want);
+        else doc.documentElement.removeAttribute('data-xdeck-grid');
     };
 
     /** For You / Following share the /home URL: pick the right tab. */
@@ -573,6 +706,7 @@
             if (p && p !== rt.lastPath) this.onNavigate(rt, p);
             if (rt.settling && now - rt.loadedAt >= 6000) rt.settling = false;
             this.keepTab(rt, now);
+            this.applyGrid(rt);
             if (rt.col.refresh && now - rt.lastRefresh >= rt.col.refresh * 1000) {
                 rt.lastRefresh = now;
                 this.refreshColumn(rt, false);
@@ -688,48 +822,144 @@
     };
 
     // ---------------------------------------------------------------- drag to reorder
-    Deck.prototype.bindDrag = function (rt, head, root) {
+    /**
+     * Pointer drag: the column lifts and follows the mouse, the others slide
+     * aside, a glowing slot shows where it lands, and it settles with a spring.
+     * Columns move by CSS order only, so the frames never reload.
+     */
+    Deck.prototype.bindDrag = function (rt, head) {
         var self = this;
-        head.addEventListener('dragstart', function (ev) {
-            if (ev.target.closest && ev.target.closest('button')) { ev.preventDefault(); return; }
-            self.dragId = rt.col.id;
-            ev.dataTransfer.effectAllowed = 'move';
-            try { ev.dataTransfer.setData('text/plain', rt.col.title); } catch (e) { /* ignore */ }
-            root.classList.add('is-dragging');
+        head.addEventListener('pointerdown', function (ev) {
+            if (ev.button !== 0 || self.drag) return;
+            if (ev.target.closest && ev.target.closest('button, a, input, .xd-menu')) return;
+            self.beginDrag(rt, head, ev);
+        });
+    };
+
+    Deck.prototype.beginDrag = function (rt, head, ev) {
+        var self = this;
+        var z = this.zoom();
+        var strip = this.strip;
+        var order = [];
+        this.state.columns.forEach(function (c) { if (self.cols[c.id]) order.push(self.cols[c.id]); });
+        var from = order.indexOf(rt);
+        if (from < 0) return;
+        var d = { rt: rt, from: from, target: from, started: false, startX: ev.clientX, lastX: ev.clientX,
+            pid: ev.pointerId, slots: null, slot: null, raf: 0 };
+        this.drag = d;
+        var toContent = function (clientX) {
+            var sr = strip.getBoundingClientRect();
+            return (clientX - sr.left) / z + strip.scrollLeft;
+        };
+        var measure = function () {
+            var sr = strip.getBoundingClientRect();
+            d.slots = order.map(function (o) {
+                var r = o.root.getBoundingClientRect();
+                return { rt: o, left: (r.left - sr.left) / z + strip.scrollLeft, width: r.width / z };
+            });
+            d.x0 = toContent(d.startX);
+        };
+        var start = function () {
+            d.started = true;
+            measure();
+            try { head.setPointerCapture(d.pid); } catch (e) { /* ignore */ }
+            self.closeMenus();
             self.app.classList.add('is-dragging');
-        });
-        head.addEventListener('dragend', function () {
-            root.classList.remove('is-dragging');
+            rt.root.classList.add('is-lifted');
+            var slot = el('div', 'xd-slot');
+            var me = d.slots[from];
+            slot.style.left = me.left + 'px';
+            slot.style.width = me.width + 'px';
+            strip.appendChild(slot);
+            d.slot = slot;
+            loop();
+        };
+        var update = function () {
+            var me = d.slots[from];
+            var off = toContent(d.lastX) - d.x0;
+            rt.root.style.transform = 'translate3d(' + off + 'px, -6px, 0) rotate(' + Math.max(-1.2, Math.min(1.2, off / 400)) + 'deg)';
+            // the slot follows the mouse, not the column's centre
+            var center = toContent(d.lastX);
+            var target = 0;
+            for (var i = 0; i < d.slots.length; i++) {
+                if (i === from) continue;
+                if (d.slots[i].left + d.slots[i].width / 2 < center) target++;
+            }
+            if (target === d.target) return;
+            d.target = target;
+            for (var j = 0; j < d.slots.length; j++) {
+                if (j === from) continue;
+                var shift = 0;
+                if (from < target && j > from && j <= target) shift = -me.width;
+                if (target < from && j >= target && j < from) shift = me.width;
+                d.slots[j].rt.root.style.transform = shift ? 'translateX(' + shift + 'px)' : '';
+            }
+            var slotLeft = target === from ? me.left
+                : (target > from ? d.slots[target].left + d.slots[target].width - me.width : d.slots[target].left);
+            d.slot.style.left = slotLeft + 'px';
+        };
+        var loop = function () {
+            if (self.drag !== d || !d.started) return;
+            var sr = strip.getBoundingClientRect();
+            var edge = 90 * z, speed = 0;
+            if (d.lastX < sr.left + edge) speed = -Math.ceil((sr.left + edge - d.lastX) / (6 * z));
+            else if (d.lastX > sr.right - edge) speed = Math.ceil((d.lastX - (sr.right - edge)) / (6 * z));
+            if (speed) {
+                strip.style.scrollBehavior = 'auto';
+                strip.scrollLeft += speed;
+                strip.style.scrollBehavior = '';
+            }
+            update();
+            d.raf = requestAnimationFrame(loop);
+        };
+        var move = function (e) {
+            if (e.pointerId !== d.pid) return;
+            d.lastX = e.clientX;
+            if (!d.started && Math.abs(e.clientX - d.startX) > 5) start();
+        };
+        var end = function (e) {
+            if (e.pointerId !== d.pid) return;
+            document.removeEventListener('pointermove', move, true);
+            document.removeEventListener('pointerup', end, true);
+            document.removeEventListener('pointercancel', end, true);
+            cancelAnimationFrame(d.raf);
+            self.drag = null;
+            if (!d.started) return;
+            try { head.releasePointerCapture(d.pid); } catch (err) { /* ignore */ }
+            var cancelled = e.type === 'pointercancel';
+            var target = cancelled ? from : d.target;
+            var before = rt.root.getBoundingClientRect().left;
+            // Others already stand where the new order puts them: drop their
+            // offsets without animation, then let the lifted column spring in.
+            order.forEach(function (o) { o.root.classList.add('no-anim'); o.root.style.transform = ''; });
+            if (target !== from) {
+                var moved = self.state.columns.splice(from, 1)[0];
+                self.state.columns.splice(target, 0, moved);
+                self.save();
+                self.applyOrder();
+                self.renderNav();
+            }
+            void strip.offsetWidth;
+            var after = rt.root.getBoundingClientRect().left;
+            rt.root.style.transform = 'translate3d(' + ((before - after) / z) + 'px, -6px, 0)';
+            void rt.root.offsetWidth;
+            order.forEach(function (o) { o.root.classList.remove('no-anim'); });
+            rt.root.classList.add('is-settling');
+            rt.root.classList.remove('is-lifted');
             self.app.classList.remove('is-dragging');
-            self.dragId = null;
-            var all = self.strip.querySelectorAll('.is-drop-before, .is-drop-after');
-            for (var i = 0; i < all.length; i++) all[i].classList.remove('is-drop-before', 'is-drop-after');
-        });
-        root.addEventListener('dragover', function (ev) {
-            if (!self.dragId || self.dragId === rt.col.id) return;
-            ev.preventDefault();
-            var r = root.getBoundingClientRect();
-            var after = ev.clientX > r.left + r.width / 2;
-            root.classList.toggle('is-drop-after', after);
-            root.classList.toggle('is-drop-before', !after);
-        });
-        root.addEventListener('dragleave', function () { root.classList.remove('is-drop-before', 'is-drop-after'); });
-        root.addEventListener('drop', function (ev) {
-            if (!self.dragId || self.dragId === rt.col.id) return;
-            ev.preventDefault();
-            var after = root.classList.contains('is-drop-after');
-            root.classList.remove('is-drop-before', 'is-drop-after');
-            var cols = self.state.columns;
-            var from = cols.findIndex(function (c) { return c.id === self.dragId; });
-            var moved = cols.splice(from, 1)[0];
-            var to = cols.findIndex(function (c) { return c.id === rt.col.id; }) + (after ? 1 : 0);
-            cols.splice(to, 0, moved);
-            self.save();
-            // CSS order only: moving an iframe in the DOM would reload it.
-            self.applyOrder();
-            self.renderNav();
-            self.revealColumn(moved.id, true);
-        });
+            rt.root.style.transform = '';
+            if (d.slot) {
+                d.slot.classList.add('is-gone');
+                setTimeout(function () { d.slot.remove(); }, 300);
+            }
+            setTimeout(function () {
+                rt.root.classList.remove('is-settling');
+                if (target !== from) self.revealColumn(rt.col.id, true);
+            }, 480);
+        };
+        document.addEventListener('pointermove', move, true);
+        document.addEventListener('pointerup', end, true);
+        document.addEventListener('pointercancel', end, true);
     };
 
     // ---------------------------------------------------------------- column menu
@@ -751,6 +981,10 @@
         m.appendChild(el('div', 'xd-menu-label', 'Width'));
         m.appendChild(this.segmented(['s', 'm', 'l', 'xl'], ['S', 'M', 'L', 'XL'], rt.col.width, function (v) {
             rt.col.width = v; self.save(); self.sizeColumn(rt);
+        }));
+        m.appendChild(el('div', 'xd-menu-label', 'Posts per row'));
+        m.appendChild(this.segmented(GRID_STEPS, ['1', '2', '3'], rt.col.grid || 1, function (v) {
+            rt.col.grid = v; self.save(); self.applyGrid(rt);
         }));
         m.appendChild(el('div', 'xd-menu-label', 'Auto-refresh'));
         m.appendChild(this.segmented(REFRESH_STEPS, ['Off', '1m', '2m', '5m', '15m'], rt.col.refresh, function (v) {
@@ -1053,7 +1287,7 @@
         '.xd-rail-col .xd-ico { width: 18px; height: 18px; }',
         '.xd-rail-space { flex: 1; }',
         // strip & columns
-        '.xd-strip { flex: 1; min-width: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-behavior: smooth;',
+        '.xd-strip { position: relative; flex: 1; min-width: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-behavior: smooth;',
         '  scrollbar-width: thin; scrollbar-color: rgba(113, 118, 123, .5) transparent; }',
         '.xd-col { position: relative; flex: 0 0 var(--xd-w, 400px); width: var(--xd-w, 400px); display: flex; flex-direction: column;',
         '  border-right: 1px solid var(--xd-line); background: var(--xd-bg); min-height: 0;',
@@ -1061,10 +1295,21 @@
         '.xd-app.is-fit .xd-col { flex: 1 0 var(--xd-w, 400px); }',
         '.xd-col.is-entering { opacity: 0; transform: translateY(18px) scale(.98); }',
         '.xd-col.is-leaving { opacity: 0; transform: scale(.96); flex-basis: 0 !important; width: 0; min-width: 0; overflow: hidden; border: 0; }',
-        '.xd-col.is-dragging { opacity: .45; }',
-        '.xd-col.is-drop-before { box-shadow: inset 3px 0 0 var(--xd-blue); }',
-        '.xd-col.is-drop-after { box-shadow: inset -3px 0 0 var(--xd-blue); }',
         '.xd-app.is-dragging .xd-frame { pointer-events: none; }',
+        '.xd-app.is-dragging, .xd-app.is-dragging * { cursor: grabbing !important; user-select: none; }',
+        '.xd-app.is-dragging .xd-col:not(.is-lifted) { opacity: .62; filter: saturate(.7);',
+        '  transition: transform .34s cubic-bezier(.2, .9, .3, 1), opacity .25s ease, filter .25s ease; }',
+        '.xd-col.is-lifted { z-index: 6; opacity: 1; transition: box-shadow .2s ease, opacity .2s ease;',
+        '  box-shadow: 0 34px 80px rgba(0, 0, 0, .7), 0 0 0 1px rgba(29, 155, 240, .6), 0 0 40px rgba(120, 86, 255, .25); border-radius: 14px; overflow: hidden; }',
+        '.xd-col.is-lifted .xd-col-head { background: linear-gradient(135deg, rgba(29, 155, 240, .28), rgba(120, 86, 255, .22)); }',
+        '.xd-col.is-settling { z-index: 6; transition: transform .48s cubic-bezier(.2, 1.3, .35, 1), box-shadow .3s ease !important; }',
+        '.xd-col.no-anim { transition: none !important; }',
+        '.xd-slot { position: absolute; top: 10px; bottom: 10px; border-radius: 18px; pointer-events: none; z-index: 0;',
+        '  border: 2px dashed rgba(29, 155, 240, .6); background: linear-gradient(180deg, rgba(29, 155, 240, .12), rgba(120, 86, 255, .08));',
+        '  box-shadow: inset 0 0 40px rgba(29, 155, 240, .12); transition: left .34s cubic-bezier(.2, .9, .3, 1), opacity .25s ease;',
+        '  animation: xd-slot-in .25s ease; }',
+        '.xd-slot.is-gone { opacity: 0; }',
+        '@keyframes xd-slot-in { from { opacity: 0; transform: scaleY(.96); } to { opacity: 1; transform: none; } }',
         '.xd-col.is-flash .xd-col-head { animation: xd-flash 1s ease; }',
         '@keyframes xd-flash { 0% { background: rgba(29, 155, 240, .28); } 100% { background: rgba(0, 0, 0, .65); } }',
         '.xd-col-head { position: relative; flex: none; height: 54px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 4px;',

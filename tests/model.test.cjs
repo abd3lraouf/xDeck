@@ -90,6 +90,25 @@ test('the deck opens on x.com and /home unless turned off or Classic X was chose
     assert.equal(X.normalizeState(null).takeover, true);
 });
 
+test('For you defaults to two posts per row; others to one; bad values fall back', () => {
+    assert.equal(X.makeColumn('home').grid, 2);
+    assert.equal(X.makeColumn('following').grid, 1);
+    const s = X.normalizeState({ columns: [{ type: 'home' }, { type: 'home', grid: 3 }, { type: 'notifications', grid: 9 }] });
+    assert.deepEqual(s.columns.map(c => c.grid), [2, 3, 1]);
+});
+
+test('gridRow splits the row height so X\'s positions match the grid', () => {
+    const r = X.gridRow([299, 239], 2, 0);
+    assert.equal(r.rowHeight, 299);
+    assert.deepEqual(r.shares, [150, 149]);
+    assert.equal(r.shares.reduce((a, b) => a + b), 299);
+    const r3 = X.gridRow([100, 400.4, 0], 3, 0);
+    assert.equal(r3.rowHeight, 401);
+    assert.equal(r3.shares.reduce((a, b) => a + b), 401);
+    assert.equal(X.gridRow([120, 0], 2, 500).rowHeight, 500);
+    assert.deepEqual(X.gridRow([0, 0], 2, 0).shares, [1, 1]);
+});
+
 test('auto zoom: 150% on 4K at 100% scaling, 100% when Windows already scales', () => {
     assert.equal(X.autoZoom(3840, 1), 1.5);
     assert.equal(X.autoZoom(2560, 1.5), 1);

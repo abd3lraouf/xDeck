@@ -11,9 +11,10 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
   - A zoom slider runs from 75% to 200%.
   - "Fill the screen" stretches the columns to use the full width.
   - Each column can be S, M, L or XL.
+- **Posts per row:** show 1, 2 or 3 posts side by side in a column (1 2 / 3 4, not the same post twice). **For you** uses 2 by default; every other column starts with 1. Scrolling and loading more posts work as normal, because each post tells X an equal share of its row's height so X's own positions match the grid. It applies only on the column's start page; a post opened inside the column shows normally.
 - **Per-column controls:** Back (when you open a post inside a column), scroll to top, refresh, open in a new tab, remove.
 - **Auto-refresh** per column: off, 1, 2, 5 or 15 minutes. It refreshes only when the column is idle at the top, so it never moves what you are reading. A green dot marks live columns.
-- **Drag a column by its header** to reorder it. This uses CSS order, so the columns never reload.
+- **Drag a column by its header** to reorder it. The column lifts with a glow and follows the mouse, the other columns slide aside, and a glowing slot shows where it will land. On release it settles with a spring. The deck scrolls sideways near the edges. This uses CSS order, so the columns never reload.
 - **New post** opens X's own composer floating over the deck. Esc or a click outside closes it.
 - **Gentle loading.** Columns load one after another, with shimmering placeholders, instead of starting every X app at once.
 - **No dialogs or browser prompts.** Everything happens in side panels and small menus.
