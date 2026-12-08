@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.5.0
+// @version      0.6.0
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -41,7 +41,7 @@
     var WIDTHS = { s: 340, m: 400, l: 480, xl: 600 };
     var MIN_W = 260, MAX_W = 1600;
     var REFRESH_STEPS = [0, 60, 120, 300, 900];
-    var GRID_STEPS = [1, 2, 3];
+    var GRID_STEPS = [1, 2, 3, 4, 5, 6];
     var SCALE_STEPS = [0.85, 1, 1.15, 1.3];
     var SCREEN_STEPS = [0, 3, 4, 5, 6, 7, 8];
     /** Posts per row: For you shows two side by side by default. */
@@ -234,6 +234,8 @@
             'html { scrollbar-width: thin; scrollbar-color: rgba(113, 118, 123, .45) transparent; }',
             // X's mobile bottom tab bar and floating Post button (the deck has its own)
             'div.fixed.inset-x-0.bottom-0.z-30 { display: none !important; }',
+            // the newer narrow-page version of that bar (tabs and Post button, below 640 px)
+            'div.contents[class~="sm:hidden"]:has(nav a[href="/explore"]), div.contents[class~="sm:hidden"]:has(nav a[href="/home"]) { display: none !important; }',
             // Home header row with the account avatar, X logo and Subscribe
             'main header > div:has(> a[aria-label="X"]) { display: none !important; }',
             // X's own left icon bar (tablet layout) – the deck has a rail already
@@ -243,6 +245,14 @@
             // grid: several posts per row (data-xdeck-grid is set by the deck)
             'html[data-xdeck-grid="2"] main ul > li[data-xg-col] { width: 50% !important; }',
             'html[data-xdeck-grid="3"] main ul > li[data-xg-col] { width: 33.3333% !important; }',
+            'html[data-xdeck-grid="4"] main ul > li[data-xg-col] { width: 25% !important; }',
+            'html[data-xdeck-grid="5"] main ul > li[data-xg-col] { width: 20% !important; }',
+            'html[data-xdeck-grid="6"] main ul > li[data-xg-col] { width: 16.6667% !important; }',
+            // X caps its page at 1024 / 1280 px; a wide column uses all of its width
+            'body div.mx-auto:has(main) { max-width: none !important; }',
+            // Grok and Chat bubbles in the corner of every column
+            'div.fixed.pointer-events-none.z-40 > :is([aria-label="Grok"], [aria-label="Expand Grok"], [aria-label="Chat"]),',
+            'div.fixed.pointer-events-none.z-40 > *:has(:is([aria-label="Grok"], [aria-label="Expand Grok"], [aria-label="Chat"])) { display: none !important; }',
             'html[data-xdeck-grid] main ul > li[data-xg-col] { transform: translate(var(--xg-x, 0px), var(--xg-y, 0px)) !important;',
             '  transition: opacity .25s ease; }',
             'html[data-xdeck-grid] main ul > li[data-xg-col]:not([data-xg-col="0"]) > * { box-shadow: inset 1px 0 0 rgb(47, 51, 54); }'
@@ -416,6 +426,7 @@
         link: 'M10 13.5a4.5 4.5 0 006.4.4l3-3a4.5 4.5 0 00-6.4-6.4l-1.5 1.5M14 10.5a4.5 4.5 0 00-6.4-.4l-3 3a4.5 4.5 0 006.4 6.4l1.5-1.5',
         plus: 'M12 5v14M5 12h14',
         minus: 'M5 12h14',
+        deck: 'M4 4.5h4.5v15H4zM10.25 4.5h4.5v15h-4.5zM16.5 4.5H21v9h-4.5z',
         back: 'M14.5 18l-6-6 6-6',
         top: 'M12 19V6M6 11.5l6-6 6 6',
         refresh: 'M20 12a8 8 0 11-2.6-5.9L20 8.5M20 3.5v5h-5',
@@ -492,13 +503,33 @@
         this.updateEmpty();
         this.pumpLoads();
         document.addEventListener('keydown', function (ev) {
-            if (ev.key === 'Escape') { self.closePanel(); self.closeMenus(); self.closeCompose(); }
+            if (ev.key === 'Escape') { self.closeFloating(true); self.closeCompose(); return; }
+            self.handleKey(ev);
         });
-        document.addEventListener('click', function (ev) {
-            if (!ev.target.closest || !ev.target.closest('.xd-menu, .xd-more')) self.closeMenus();
+        // anything floating closes on a press outside it
+        document.addEventListener('pointerdown', function (ev) {
+            var t = ev.target;
+            if (!t || !t.closest) return;
+            if (!t.closest('.xd-menu, .xd-more')) self.closeMenus();
+            if (!t.closest('.xd-pop, .xd-zoom-chip')) self.closePops();
+            if (self.panel && !t.closest('.xd-panel, [data-panel]')) self.closePanel();
+        }, true);
+        // a press inside a column goes to its frame: the deck only sees its window lose focus
+        window.addEventListener('blur', function () {
+            setTimeout(function () {
+                var a = document.activeElement;
+                if (a && a.tagName === 'IFRAME' && a.name !== FRAME_PREFIX + 'compose') self.closeFloating(true);
+            }, 0);
         });
+        var navQueued = false;
+        this.strip.addEventListener('scroll', function () {
+            if (navQueued) return;
+            navQueued = true;
+            requestAnimationFrame(function () { navQueued = false; self.updateNavVisible(); });
+        }, { passive: true });
+        this.bindTips();
         window.addEventListener('resize', function () { if (!self.state.zoom) self.applyZoom(); });
-        setInterval(function () { self.tick(); }, 1000);
+        setInterval(function () { self.tick(); self.updateNavVisible(); }, 1000);
     };
 
     Deck.prototype.applyZoom = function () {
@@ -507,10 +538,11 @@
         this.app.style.zoom = String(z);
         // Columns on screen: N single columns fill the visible width exactly.
         var n = this.state.perScreen;
-        this.unit = n ? Math.max(260, Math.floor((window.innerWidth / z - 61) / n)) : 0;
+        this.unit = n ? Math.max(260, Math.floor((window.innerWidth / z - 73) / n)) : 0;
         this.app.classList.toggle('is-fit', !!this.state.fit && !n);
         for (var id in this.cols) this.sizeColumn(this.cols[id]);
-        if (this.zoomLabel) this.zoomLabel.textContent = Math.round(z * 100) + '%';
+        if (this.zoomLabel) this.zoomLabel.textContent = String(Math.round(z * 100));
+        if (this.syncZoomPop) this.syncZoomPop();
     };
 
     Deck.prototype.stepZoom = function (dir) {
@@ -520,50 +552,53 @@
         this.applyZoom();
     };
 
+    /** A rail button with a styled tooltip (data-tip) and an optional shortcut (data-key). */
+    Deck.prototype.railButton = function (name, label, key, cls, onClick) {
+        var b = iconButton(name, label, cls);
+        b.removeAttribute('title');
+        b.setAttribute('data-tip', label);
+        if (key) b.setAttribute('data-key', key);
+        b.addEventListener('click', onClick);
+        return b;
+    };
+
     Deck.prototype.buildRail = function () {
         var self = this;
         var rail = el('nav', 'xd-rail');
-        var brand = el('div', 'xd-brand');
-        brand.appendChild(icon('x', 'xd-brand-x'));
-        brand.title = 'xDeck';
-        rail.appendChild(brand);
-        var compose = iconButton('pen', 'New post', 'xd-rail-primary');
-        compose.addEventListener('click', function () { self.openCompose(); });
-        rail.appendChild(compose);
-        var add = iconButton('plus', 'Add column');
-        add.addEventListener('click', function () { self.togglePanel('add'); });
+        rail.setAttribute('aria-label', 'xDeck');
+        var logo = el('div', 'xd-logo');
+        logo.appendChild(icon('deck'));
+        logo.setAttribute('data-tip', 'xDeck');
+        rail.appendChild(logo);
+        rail.appendChild(this.railButton('pen', 'New post', 'N', 'xd-rail-primary', function () { self.openCompose(); }));
+        var add = this.railButton('plus', 'Add column', 'A', 'xd-rail-add', function () { self.togglePanel('add'); });
+        add.setAttribute('data-panel', 'add');
         rail.appendChild(add);
-        var zoomBox = el('div', 'xd-zoom');
-        var zin = iconButton('plus', 'Zoom in', 'xd-zoom-btn');
-        var zout = iconButton('minus', 'Zoom out', 'xd-zoom-btn');
-        this.zoomLabel = el('button', 'xd-zoom-label', '100%');
-        this.zoomLabel.type = 'button';
-        this.zoomLabel.title = 'Zoom – click for automatic';
-        zin.addEventListener('click', function () { self.stepZoom(1); });
-        zout.addEventListener('click', function () { self.stepZoom(-1); });
-        this.zoomLabel.addEventListener('click', function () { self.state.zoom = 0; self.save(); self.applyZoom(); });
-        zoomBox.appendChild(zin);
-        zoomBox.appendChild(this.zoomLabel);
-        zoomBox.appendChild(zout);
-        var refresh = iconButton('refresh', 'Refresh all columns');
-        refresh.addEventListener('click', function () {
-            for (var id in self.cols) self.refreshColumn(self.cols[id], true);
-        });
-        rail.appendChild(refresh);
         this.navList = el('div', 'xd-rail-cols');
         rail.appendChild(this.navList);
-        var spacer = el('div', 'xd-rail-space');
-        rail.appendChild(spacer);
-        rail.appendChild(zoomBox);
-        var settings = iconButton('sliders', 'Deck settings');
-        settings.addEventListener('click', function () { self.togglePanel('settings'); });
-        rail.appendChild(settings);
-        var exit = iconButton('external', 'Classic X (this tab)');
-        exit.addEventListener('click', function () {
+        rail.appendChild(el('div', 'xd-rail-space'));
+        var foot = el('div', 'xd-rail-foot');
+        foot.appendChild(this.railButton('refresh', 'Refresh all columns', 'R', '', function () {
+            for (var id in self.cols) self.refreshColumn(self.cols[id], true);
+        }));
+        var zb = el('button', 'xd-ibtn xd-zoom-chip');
+        zb.type = 'button';
+        zb.setAttribute('aria-label', 'Zoom and layout');
+        zb.setAttribute('data-tip', 'Zoom and layout');
+        zb.setAttribute('data-key', '+ −');
+        this.zoomLabel = el('span', 'xd-zoom-num', '100');
+        zb.appendChild(this.zoomLabel);
+        zb.appendChild(el('span', 'xd-zoom-pct', '%'));
+        zb.addEventListener('click', function () { self.toggleZoomPop(zb); });
+        foot.appendChild(zb);
+        var settings = this.railButton('sliders', 'Settings', ',', '', function () { self.togglePanel('settings'); });
+        settings.setAttribute('data-panel', 'settings');
+        foot.appendChild(settings);
+        foot.appendChild(this.railButton('external', 'Classic X in this tab', '', '', function () {
             try { sessionStorage.setItem(CLASSIC_KEY, '1'); } catch (e) { /* ignore */ }
             location.assign('/home');
-        });
-        rail.appendChild(exit);
+        }));
+        rail.appendChild(foot);
         return rail;
     };
 
@@ -588,10 +623,35 @@
         var self = this;
         while (this.navList.firstChild) this.navList.removeChild(this.navList.firstChild);
         this.state.columns.forEach(function (c, i) {
-            var b = iconButton(TYPES[c.type].icon, (i + 1) + '. ' + c.title, 'xd-rail-col');
+            var b = el('button', 'xd-ibtn xd-rail-col xd-t-' + c.type);
+            b.type = 'button';
+            b.setAttribute('aria-label', c.title);
+            b.setAttribute('data-tip', c.title + (c.grid > 1 ? ' · ' + c.grid + ' per row' : ''));
+            if (i < 9) b.setAttribute('data-key', String(i + 1));
+            b.setAttribute('data-id', c.id);
+            b.appendChild(icon(TYPES[c.type].icon));
+            b.appendChild(el('span', 'xd-rail-num', String(i + 1)));
             b.addEventListener('click', function () { self.revealColumn(c.id, true); });
             self.navList.appendChild(b);
         });
+        this.updateNavVisible();
+    };
+
+    /** Marks the rail buttons of the columns that are on screen. */
+    Deck.prototype.updateNavVisible = function () {
+        if (!this.navList || !this.strip) return;
+        var sr = this.strip.getBoundingClientRect();
+        var items = this.navList.children;
+        for (var i = 0; i < items.length; i++) {
+            var rt = this.cols[items[i].getAttribute('data-id')];
+            var on = false;
+            if (rt) {
+                var r = rt.root.getBoundingClientRect();
+                var seen = Math.min(r.right, sr.right) - Math.max(r.left, sr.left);
+                on = r.width > 0 && seen >= Math.min(r.width, sr.width) * 0.5;
+            }
+            items[i].classList.toggle('is-visible', on);
+        }
     };
 
     // ---------------------------------------------------------------- columns
@@ -739,6 +799,7 @@
         this.selectTab(rt);
         this.applyGrid(rt);
         this.applyScale(rt);
+        this.bindFrame(rt);
     };
 
     /** Grid only on the column's own page, not when a post is open in it. */
@@ -1131,6 +1192,172 @@
     };
 
     // ---------------------------------------------------------------- column menu
+    /** Closes menus, popovers and (when asked) the side panel. */
+    Deck.prototype.closeFloating = function (withPanel) {
+        this.closeMenus();
+        this.closePops();
+        if (withPanel) this.closePanel();
+        if (this.hideTip) this.hideTip();
+    };
+
+    /** Listens inside a column: a press there closes what floats, Alt+1-9 jumps. */
+    Deck.prototype.bindFrame = function (rt) {
+        var self = this;
+        var doc = this.frameDoc(rt);
+        if (!doc || doc.__xdeckBound) return;
+        doc.__xdeckBound = true;
+        doc.addEventListener('pointerdown', function () { self.closeFloating(true); }, true);
+        doc.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape') {
+                if (document.querySelector('.xd-menu') || self.pop || self.panel) self.closeFloating(true);
+                return;
+            }
+            var m = /^Digit([1-9])$/.exec(ev.code || '');
+            if (m && ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+                ev.preventDefault();
+                self.jumpTo(Number(m[1]) - 1);
+            }
+        }, true);
+    };
+
+    Deck.prototype.jumpTo = function (i) {
+        var c = this.state.columns[i];
+        if (c) this.revealColumn(c.id, true);
+    };
+
+    /** Deck shortcuts (not while typing). */
+    Deck.prototype.handleKey = function (ev) {
+        var t = ev.target;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+        if (ev.ctrlKey || ev.metaKey) return;
+        var m = /^Digit([1-9])$/.exec(ev.code || '');
+        if (m) { ev.preventDefault(); this.jumpTo(Number(m[1]) - 1); return; }
+        if (ev.altKey) return;
+        var k = ev.key;
+        var act = {
+            n: function (d) { d.openCompose(); },
+            a: function (d) { d.togglePanel('add'); },
+            r: function (d) { for (var id in d.cols) d.refreshColumn(d.cols[id], true); },
+            ',': function (d) { d.togglePanel('settings'); },
+            '+': function (d) { d.stepZoom(1); },
+            '=': function (d) { d.stepZoom(1); },
+            '-': function (d) { d.stepZoom(-1); },
+            '0': function (d) { d.state.zoom = 0; d.save(); d.applyZoom(); }
+        }[k.length === 1 ? k.toLowerCase() : k];
+        if (act) { ev.preventDefault(); act(this); }
+    };
+
+    /** Styled tooltips for everything with data-tip. */
+    Deck.prototype.bindTips = function () {
+        var self = this;
+        var tip = el('div', 'xd-tip');
+        tip.setAttribute('role', 'tooltip');
+        this.app.appendChild(tip);
+        var cur = null, timer = null;
+        this.hideTip = function () { clearTimeout(timer); cur = null; tip.classList.remove('is-on'); };
+        this.app.addEventListener('mouseover', function (ev) {
+            var t = ev.target.closest ? ev.target.closest('[data-tip]') : null;
+            if (t === cur) return;
+            self.hideTip();
+            if (!t || self.app.classList.contains('is-dragging') || self.app.classList.contains('is-resizing')) return;
+            if (t.classList.contains('is-on')) return;
+            cur = t;
+            timer = setTimeout(function () {
+                if (cur !== t) return;
+                while (tip.firstChild) tip.removeChild(tip.firstChild);
+                tip.appendChild(el('span', '', t.getAttribute('data-tip')));
+                var key = t.getAttribute('data-key');
+                if (key) tip.appendChild(el('kbd', '', key));
+                var z = self.zoom();
+                var r = t.getBoundingClientRect(), ar = self.app.getBoundingClientRect();
+                tip.style.left = ((r.right - ar.left) / z + 12) + 'px';
+                tip.style.top = ((r.top - ar.top + r.height / 2) / z) + 'px';
+                tip.classList.add('is-on');
+            }, 260);
+        });
+        this.app.addEventListener('mouseout', function (ev) {
+            if (cur && !(ev.relatedTarget && cur.contains(ev.relatedTarget))) self.hideTip();
+        });
+        this.app.addEventListener('pointerdown', function () { self.hideTip(); }, true);
+    };
+
+    Deck.prototype.closePops = function () {
+        var p = this.pop;
+        if (!p) return;
+        this.pop = null;
+        this.syncZoomPop = null;
+        p.anchor.classList.remove('is-on');
+        p.box.classList.remove('is-open');
+        setTimeout(function () { p.box.remove(); }, 200);
+    };
+
+    /** Zoom and layout popover next to the rail. */
+    Deck.prototype.toggleZoomPop = function (anchor) {
+        var self = this;
+        var was = this.pop && this.pop.anchor === anchor;
+        this.closePops();
+        this.closeMenus();
+        this.closePanel();
+        if (this.hideTip) this.hideTip();
+        if (was) return;
+        var box = el('div', 'xd-pop');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-label', 'Zoom and layout');
+        var head = el('div', 'xd-pop-head');
+        head.appendChild(el('div', 'xd-pop-title', 'Zoom'));
+        var val = el('div', 'xd-pop-value');
+        head.appendChild(val);
+        box.appendChild(head);
+        var row = el('div', 'xd-pop-row');
+        var minus = iconButton('minus', 'Zoom out');
+        var plus = iconButton('plus', 'Zoom in');
+        var range = el('input', 'xd-range');
+        range.type = 'range';
+        range.min = '75'; range.max = '200'; range.step = '5';
+        row.appendChild(minus);
+        row.appendChild(range);
+        row.appendChild(plus);
+        box.appendChild(row);
+        var chips = el('div', 'xd-pop-chips');
+        var auto = el('button', 'xd-chip', 'Auto');
+        auto.type = 'button';
+        chips.appendChild(auto);
+        [100, 125, 150, 175].forEach(function (n) {
+            var c = el('button', 'xd-chip', n + '%');
+            c.type = 'button';
+            c.setAttribute('data-z', String(n));
+            c.addEventListener('click', function () { self.state.zoom = n / 100; self.save(); self.applyZoom(); });
+            chips.appendChild(c);
+        });
+        box.appendChild(chips);
+        box.appendChild(el('div', 'xd-menu-label', 'Columns on screen'));
+        box.appendChild(this.segmented(SCREEN_STEPS, ['Auto', '3', '4', '5', '6', '7', '8'], this.state.perScreen || 0, function (v) {
+            self.state.perScreen = v; self.save(); self.applyZoom();
+        }));
+        minus.addEventListener('click', function () { self.stepZoom(-1); });
+        plus.addEventListener('click', function () { self.stepZoom(1); });
+        range.addEventListener('input', function () { self.state.zoom = Number(range.value) / 100; self.save(); self.applyZoom(); });
+        auto.addEventListener('click', function () { self.state.zoom = 0; self.save(); self.applyZoom(); });
+        this.syncZoomPop = function () {
+            var pct = Math.round(self.zoom() * 100);
+            val.textContent = pct + '%';
+            range.value = String(pct);
+            auto.classList.toggle('is-on', !self.state.zoom);
+            var cs = chips.querySelectorAll('[data-z]');
+            for (var i = 0; i < cs.length; i++) cs[i].classList.toggle('is-on', !!self.state.zoom && Number(cs[i].getAttribute('data-z')) === pct);
+            // stay next to the button whatever the zoom
+            var z = self.zoom();
+            var r = anchor.getBoundingClientRect(), ar = self.app.getBoundingClientRect();
+            box.style.bottom = Math.max(8, (ar.bottom - r.bottom) / z) + 'px';
+        };
+        this.app.appendChild(box);
+        anchor.classList.add('is-on');
+        this.pop = { box: box, anchor: anchor };
+        this.syncZoomPop();
+        void box.offsetWidth;
+        box.classList.add('is-open');
+    };
+
     Deck.prototype.closeMenus = function () {
         var open = document.querySelectorAll('.xd-menu');
         for (var i = 0; i < open.length; i++) open[i].remove();
@@ -1147,6 +1374,10 @@
         var m = el('div', 'xd-menu');
         m.addEventListener('click', function (ev) { ev.stopPropagation(); });
         m.setAttribute('data-for', rt.col.id);
+        var mt = el('div', 'xd-menu-title xd-t-' + rt.col.type);
+        mt.appendChild(icon(TYPES[rt.col.type].icon));
+        mt.appendChild(el('span', '', rt.col.title));
+        m.appendChild(mt);
         m.appendChild(el('div', 'xd-menu-label', 'Width'));
         var wseg = this.segmented(['auto', 's', 'm', 'l', 'xl'], ['Auto', 'S', 'M', 'L', 'XL'], widthKey(rt.col.px), function (v) {
             rt.col.px = v === 'auto' ? 0 : WIDTHS[v];
@@ -1156,7 +1387,7 @@
         m.appendChild(wseg);
         m.appendChild(el('div', 'xd-menu-note', 'Or drag the column\'s right edge.'));
         m.appendChild(el('div', 'xd-menu-label', 'Posts per row'));
-        m.appendChild(this.segmented(GRID_STEPS, ['1', '2', '3'], rt.col.grid || 1, function (v) {
+        m.appendChild(this.segmented(GRID_STEPS, ['1', '2', '3', '4', '5', '6'], rt.col.grid || 1, function (v) {
             rt.col.grid = v; self.save(); self.applyGrid(rt); self.sizeColumn(rt);
             setTimeout(function () { self.revealColumn(rt.col.id, false); }, 320);
         }));
@@ -1209,6 +1440,8 @@
         var p = this.panel;
         this.panel = null;
         this.panelKind = null;
+        var lit = this.rail.querySelectorAll('[data-panel].is-on');
+        for (var i = 0; i < lit.length; i++) lit[i].classList.remove('is-on');
         p.classList.remove('is-open');
         setTimeout(function () { p.remove(); }, 260);
     };
@@ -1220,6 +1453,10 @@
         this.app.appendChild(p);
         this.panel = p;
         this.panelKind = kind;
+        this.closePops();
+        this.closeMenus();
+        var btn = this.rail.querySelector('[data-panel="' + kind + '"]');
+        if (btn) btn.classList.add('is-on');
         void p.offsetWidth;
         p.classList.add('is-open');
         var first = p.querySelector('button, input');
@@ -1395,6 +1632,16 @@
             self.closePanel();
         });
         p.appendChild(reset);
+        var keys = el('div', 'xd-set');
+        keys.appendChild(el('div', 'xd-set-label', 'Keyboard'));
+        [['N', 'New post'], ['A', 'Add column'], ['R', 'Refresh all columns'], ['1 – 9', 'Jump to a column (Alt+1 – 9 inside one)'],
+            ['+ − 0', 'Zoom in, out, automatic'], [',', 'Settings'], ['Esc', 'Close menus and panels']].forEach(function (k) {
+            var r = el('div', 'xd-key-row');
+            r.appendChild(el('kbd', '', k[0]));
+            r.appendChild(el('span', '', k[1]));
+            keys.appendChild(r);
+        });
+        p.appendChild(keys);
         return p;
     };
 
@@ -1458,25 +1705,75 @@
         '.xd-ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }',
         '.xd-app { position: fixed; inset: 0; display: flex; height: calc(100vh / var(--xd-zoom, 1)); width: calc(100vw / var(--xd-zoom, 1)); }',
         // rail
-        '.xd-rail { flex: none; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 6px;',
-        '  padding: 12px 0; border-right: 1px solid var(--xd-line); background: var(--xd-bg); z-index: 3; }',
-        '.xd-brand { width: 40px; height: 40px; display: grid; place-items: center; margin-bottom: 6px; border-radius: 12px;',
-        '  background: var(--xd-grad); box-shadow: 0 6px 18px rgba(120, 86, 255, .35); }',
-        '.xd-brand-x { width: 18px; height: 18px; stroke: #fff; stroke-width: 2.6; }',
+        '.xd-rail { flex: none; width: 72px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 0 12px;',
+        '  border-right: 1px solid var(--xd-line); background: linear-gradient(180deg, #08090b, #000 45%); z-index: 3; min-height: 0; }',
+        '.xd-logo { width: 46px; height: 34px; display: grid; place-items: center; color: var(--xd-text); }',
+        '.xd-logo .xd-ico { width: 26px; height: 26px; fill: var(--xd-blue); stroke: none; filter: drop-shadow(0 2px 10px rgba(29, 155, 240, .5)); }',
         '.xd-ibtn { position: relative; width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 9999px;',
         '  background: transparent; color: var(--xd-text); cursor: pointer; text-decoration: none;',
-        '  transition: background-color .15s ease, color .15s ease, transform .15s ease; }',
+        '  transition: background-color .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease, border-color .15s ease; }',
         '.xd-ibtn:hover { background: rgba(231, 233, 234, .1); }',
         '.xd-ibtn:active { transform: scale(.92); }',
-        '.xd-ibtn:focus-visible, .xd-cta:focus-visible, .xd-type:focus-visible, .xd-seg-btn:focus-visible { outline: 2px solid var(--xd-blue); outline-offset: 2px; }',
-        '.xd-rail-primary { background: var(--xd-grad); color: #fff; box-shadow: 0 4px 14px rgba(29, 155, 240, .35); }',
-        '.xd-rail-primary:hover { background: var(--xd-grad); filter: brightness(1.12); }',
-        '.xd-rail-cols { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--xd-line);',
-        '  overflow-y: auto; scrollbar-width: none; }',
-        '.xd-rail-col { color: var(--xd-muted); }',
-        '.xd-rail-col:hover { color: var(--xd-text); }',
-        '.xd-rail-col .xd-ico { width: 18px; height: 18px; }',
-        '.xd-rail-space { flex: 1; }',
+        '.xd-ibtn:focus-visible, .xd-cta:focus-visible, .xd-type:focus-visible, .xd-seg-btn:focus-visible, .xd-chip:focus-visible { outline: 2px solid var(--xd-blue); outline-offset: 2px; }',
+        '.xd-rail .xd-ibtn { width: 46px; height: 46px; border-radius: 15px; color: var(--xd-muted); }',
+        '.xd-rail .xd-ibtn:hover { color: var(--xd-text); background: rgba(231, 233, 234, .08); }',
+        '.xd-rail .xd-ibtn.is-on { color: var(--xd-text); background: rgba(29, 155, 240, .16); box-shadow: inset 0 0 0 1.5px rgba(29, 155, 240, .55); }',
+        '.xd-rail .xd-ibtn .xd-ico { width: 21px; height: 21px; }',
+        '.xd-rail .xd-rail-primary { color: #fff; background: var(--xd-grad); box-shadow: 0 6px 18px rgba(29, 155, 240, .35); }',
+        '.xd-rail .xd-rail-primary:hover { color: #fff; background: var(--xd-grad); filter: brightness(1.12); transform: translateY(-1px); }',
+        '.xd-rail .xd-rail-add { box-shadow: inset 0 0 0 1.5px rgba(113, 118, 123, .45); }',
+        '.xd-rail .xd-rail-add:hover { color: var(--xd-blue); background: rgba(29, 155, 240, .08); box-shadow: inset 0 0 0 1.5px rgba(29, 155, 240, .6); }',
+        '.xd-rail .xd-rail-add.is-on .xd-ico { transform: rotate(45deg); }',
+        '.xd-rail .xd-rail-add .xd-ico { transition: transform .25s cubic-bezier(.2, 1.4, .4, 1); }',
+        '.xd-rail-cols { width: 100%; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 8px;',
+        '  margin-top: 4px; padding: 12px 0 6px; border-top: 1px solid var(--xd-line); overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }',
+        '.xd-rail .xd-rail-col { flex: none; color: var(--xd-c); background: color-mix(in srgb, var(--xd-c) 13%, transparent); }',
+        '.xd-rail .xd-rail-col:hover { color: var(--xd-c); background: color-mix(in srgb, var(--xd-c) 24%, transparent); transform: translateX(2px); }',
+        '.xd-rail .xd-rail-col.is-visible { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--xd-c) 75%, transparent); }',
+        '.xd-rail-col::before { content: ""; position: absolute; left: -13px; top: 50%; height: 0; width: 4px; border-radius: 0 4px 4px 0;',
+        '  background: var(--xd-c); transform: translateY(-50%); transition: height .2s cubic-bezier(.2, 1.3, .4, 1); }',
+        '.xd-rail-col.is-visible::before { height: 22px; }',
+        '.xd-rail-num { position: absolute; right: -4px; bottom: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;',
+        '  display: grid; place-items: center; font-size: 10.5px; font-weight: 800; line-height: 1; color: var(--xd-text);',
+        '  background: #16181c; border: 2px solid #000; font-variant-numeric: tabular-nums; }',
+        '.xd-rail-space { flex: 1 1 0; min-height: 6px; }',
+        '.xd-rail-foot { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--xd-line); }',
+        '.xd-rail .xd-zoom-chip { height: 36px; display: flex; align-items: center; justify-content: center; gap: 0; border-radius: 12px;',
+        '  font-size: 13px; font-weight: 800; color: var(--xd-text); background: var(--xd-raise); box-shadow: inset 0 0 0 1px var(--xd-line);',
+        '  font-variant-numeric: tabular-nums; }',
+        '.xd-zoom-pct { font-size: 10px; color: var(--xd-muted); margin-left: 1px; }',
+        // tooltip
+        '.xd-tip { position: absolute; z-index: 30; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px;',
+        '  pointer-events: none; white-space: nowrap; font-size: 13px; font-weight: 700; color: var(--xd-text);',
+        '  background: rgba(22, 24, 28, .97); border: 1px solid var(--xd-line); box-shadow: 0 10px 30px rgba(0, 0, 0, .5);',
+        '  opacity: 0; transform: translate(-4px, -50%); transition: opacity .12s ease, transform .16s ease; }',
+        '.xd-tip.is-on { opacity: 1; transform: translate(0, -50%); }',
+        '.xd-tip kbd, .xd-key-row kbd { font: 700 11px/1 inherit; padding: 4px 6px; border-radius: 6px; color: var(--xd-muted);',
+        '  background: #000; border: 1px solid var(--xd-line); }',
+        // popover
+        '.xd-pop { position: absolute; left: 84px; z-index: 6; width: 340px; padding: 14px; border-radius: 18px;',
+        '  background: rgba(22, 24, 28, .97); border: 1px solid var(--xd-line); backdrop-filter: blur(16px);',
+        '  box-shadow: 0 18px 50px rgba(0, 0, 0, .6); transform-origin: bottom left; opacity: 0; transform: scale(.94) translateX(-8px);',
+        '  transition: opacity .16s ease, transform .22s cubic-bezier(.2, .9, .3, 1.2); }',
+        '.xd-pop.is-open { opacity: 1; transform: none; }',
+        '.xd-pop-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }',
+        '.xd-pop-title { font-size: 12px; font-weight: 700; color: var(--xd-muted); text-transform: uppercase; letter-spacing: .05em; }',
+        '.xd-pop-value { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums;',
+        '  background: var(--xd-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }',
+        '.xd-pop-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }',
+        '.xd-pop-row .xd-range { flex: 1; min-width: 0; }',
+        '.xd-pop .xd-pop-row .xd-ibtn { flex: none; width: 34px; height: 34px; border-radius: 10px; background: #000; box-shadow: inset 0 0 0 1px var(--xd-line); }',
+        '.xd-pop .xd-ibtn .xd-ico { width: 16px; height: 16px; }',
+        '.xd-pop-chips { display: flex; gap: 6px; margin-bottom: 12px; }',
+        '.xd-chip { flex: 1; height: 28px; padding: 0 8px; border-radius: 9999px; border: 1px solid var(--xd-line); background: transparent;',
+        '  color: var(--xd-muted); font-weight: 700; font-size: 12.5px; cursor: pointer; transition: color .15s ease, background-color .15s ease; }',
+        '.xd-chip:hover { color: var(--xd-text); }',
+        '.xd-chip.is-on { color: #fff; background: var(--xd-grad); border-color: transparent; }',
+        '.xd-pop .xd-seg { margin-bottom: 0; }',
+        '.xd-menu-title { display: flex; align-items: center; gap: 8px; margin: 0 2px 12px; font-size: 15px; font-weight: 800; color: var(--xd-text); }',
+        '.xd-menu-title .xd-ico { width: 17px; height: 17px; color: var(--xd-c); }',
+        '.xd-key-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13px; }',
+        '.xd-key-row kbd { min-width: 48px; text-align: center; }',
         // strip & columns
         '.xd-strip { position: relative; flex: 1; min-width: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-behavior: smooth;',
         '  scrollbar-width: thin; scrollbar-color: rgba(113, 118, 123, .5) transparent; }',
@@ -1488,12 +1785,6 @@
         '.xd-span { flex: none; padding: 1px 8px; border-radius: 9999px; font-size: 12px; font-weight: 800; color: #fff;',
         '  background: var(--xd-grad); box-shadow: 0 2px 8px rgba(29, 155, 240, .35); }',
         '.xd-span:empty { display: none; }',
-        '.xd-zoom { display: flex; flex-direction: column; align-items: center; gap: 0; margin-bottom: 6px; padding: 4px 0;',
-        '  border-radius: 9999px; background: var(--xd-raise); border: 1px solid var(--xd-line); }',
-        '.xd-zoom-btn { width: 32px; height: 32px; }',
-        '.xd-zoom-btn .xd-ico { width: 16px; height: 16px; }',
-        '.xd-zoom-label { border: 0; background: transparent; color: var(--xd-blue); font: 800 11px/1 inherit; padding: 4px 0;',
-        '  cursor: pointer; font-variant-numeric: tabular-nums; }',
         '.xd-set .xd-seg { flex-wrap: nowrap; }',
         '.xd-col.is-entering { opacity: 0; transform: translateY(18px) scale(.98); }',
         '.xd-col.is-leaving { opacity: 0; transform: scale(.96); flex-basis: 0 !important; width: 0; min-width: 0; overflow: hidden; border: 0; }',
@@ -1592,7 +1883,7 @@
         '.xd-menu-btn.is-danger { color: var(--xd-red); }',
         '.xd-menu-btn.is-danger:hover, .xd-menu-btn.is-armed { background: rgba(244, 33, 46, .12); border-color: rgba(244, 33, 46, .5); }',
         // panels
-        '.xd-panel { position: absolute; left: 60px; top: 0; bottom: 0; width: 360px; z-index: 4; padding: 14px 16px; overflow-y: auto;',
+        '.xd-panel { position: absolute; left: 72px; top: 0; bottom: 0; width: 360px; z-index: 4; padding: 14px 16px; overflow-y: auto;',
         '  background: rgba(10, 11, 13, .96); border-right: 1px solid var(--xd-line); backdrop-filter: blur(18px);',
         '  box-shadow: 18px 0 50px rgba(0, 0, 0, .55); transform: translateX(-24px); opacity: 0; pointer-events: none;',
         '  transition: transform .26s cubic-bezier(.2, .9, .3, 1), opacity .2s ease; }',

@@ -13,13 +13,17 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
   - **Columns on screen** (Settings): pick 3 to 8 and that many single columns fill the screen exactly; scroll sideways for the rest. A 2-per-row column counts as two.
   - **Text size** per column (column menu): 85%, 100%, 115% or 130%.
   - Each column can be S, M, L or XL.
-- **Posts per row:** show 1, 2 or 3 posts side by side in a column (not the same post twice). **For you** uses 2 by default; every other column starts with 1.
+- **Posts per row:** show 1 to 6 posts side by side in a column (1 2 3 4 / 5 6 7 8 with 4, never the same post twice). **For you** uses 2 by default; every other column starts with 1.
   - Posts keep their natural height and stack like bricks: each new post goes under the shorter side, so there are no empty gaps.
   - A column with 2 per row is twice as wide (a "2×" badge in its header), so each of its halves is exactly as wide as a normal column.
   - Scrolling and loading more posts work as normal: each post tells X how far the shorter side grew, so X's own positions match the layout.
   - It applies only on the column's start page; a post opened inside the column shows normally.
 - **Per-column controls:** Back (when you open a post inside a column), scroll to top, refresh, open in a new tab, remove.
 - **Auto-refresh** per column: off, 1, 2, 5 or 15 minutes. It refreshes only when the column is idle at the top, so it never moves what you are reading. A green dot marks live columns.
+- **Rail:** every column has a colour-coded button with its number; the columns on screen are marked. Buttons show a tooltip with their keyboard shortcut. The zoom button opens a small panel with a slider, presets and Columns on screen.
+- **Menus and panels close** on a click anywhere outside them, also inside a column, and with Esc.
+- **Keyboard:** N new post · A add column · R refresh all · 1–9 jump to a column (Alt+1–9 while inside a column) · + − 0 zoom · , settings · Esc close.
+- Wide columns use their whole width (X normally stops at 1280 px), and X's Grok/Chat bubbles and mobile bottom bar are hidden in columns.
 - **Resize a column** by dragging its right edge: it follows the mouse exactly and a badge shows the width. Double-click the edge for automatic width. A column you resize, or set to S, M, L or XL in its menu, keeps that width; "Fill the screen" stretches only the columns on **Auto**.
 - **Drag a column by its header** to reorder it. The column lifts with a glow and follows the mouse, the other columns slide aside, and a glowing slot shows where it will land. On release it settles with a spring. The deck scrolls sideways near the edges. This uses CSS order, so the columns never reload.
 - **New post** opens X's own composer floating over the deck. Esc or a click outside closes it.
