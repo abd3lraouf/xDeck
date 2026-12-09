@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.7.1
+// @version      0.7.2
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -251,19 +251,18 @@
             // let the timeline use the whole column instead of X's 600 px
             ':has(main), main { --x-main-column-width: 100% !important; --x-timeline-max-width: 100% !important; }',
             // grid: several posts per row (data-xdeck-grid is set by the deck)
-            'html[data-xdeck-grid="2"] main ul > li[data-xg-col] { width: 50% !important; }',
-            'html[data-xdeck-grid="3"] main ul > li[data-xg-col] { width: 33.3333% !important; }',
-            'html[data-xdeck-grid="4"] main ul > li[data-xg-col] { width: 25% !important; }',
-            'html[data-xdeck-grid="5"] main ul > li[data-xg-col] { width: 20% !important; }',
-            'html[data-xdeck-grid="6"] main ul > li[data-xg-col] { width: 16.6667% !important; }',
+            // (height and position of each post come from per-index rules, see startGrid)
+            'html[data-xdeck-grid="2"] main ul[data-xg-list] > li[data-index] { width: 50% !important; }',
+            'html[data-xdeck-grid="3"] main ul[data-xg-list] > li[data-index] { width: 33.3333% !important; }',
+            'html[data-xdeck-grid="4"] main ul[data-xg-list] > li[data-index] { width: 25% !important; }',
+            'html[data-xdeck-grid="5"] main ul[data-xg-list] > li[data-index] { width: 20% !important; }',
+            'html[data-xdeck-grid="6"] main ul[data-xg-list] > li[data-index] { width: 16.6667% !important; }',
             // X caps its page at 1024 / 1280 px; a wide column uses all of its width
             'body div.mx-auto:has(main) { max-width: none !important; }',
             // Grok and Chat bubbles in the corner of every column
             'div.fixed.pointer-events-none.z-40 > :is([aria-label="Grok"], [aria-label="Expand Grok"], [aria-label="Chat"]),',
             'div.fixed.pointer-events-none.z-40 > *:has(:is([aria-label="Grok"], [aria-label="Expand Grok"], [aria-label="Chat"])) { display: none !important; }',
-            'html[data-xdeck-grid] main ul > li[data-xg-col] { transform: translate(var(--xg-x, 0px), var(--xg-y, 0px)) !important;',
-            '  transition: opacity .25s ease; }',
-            'html[data-xdeck-grid] main ul > li[data-xg-col]:not([data-xg-col="0"]) > * { box-shadow: inset 1px 0 0 rgb(47, 51, 54); }'
+            'html[data-xdeck-grid] main ul[data-xg-list] > li[data-index] > * { box-shadow: var(--xg-line, none); }'
         ];
         if (window.name === FRAME_PREFIX + 'compose') {
             css = css.concat([
@@ -287,15 +286,30 @@
         if (window.name !== FRAME_PREFIX + 'compose') startGrid();
     }
 
-    /** Lays X's timeline out as 2 or 3 masonry sub-columns (see masonryStep). */
+    /**
+     * Lays X's timeline out as masonry sub-columns (see masonryStep).
+     *
+     * Height and position of each post live in a stylesheet rule keyed by
+     * data-index, not in the post's own style. When X mounts a post again
+     * (scrolling back up), it reads the post's offsetHeight at once, before
+     * any observer or animation frame can run. With inline styles that read
+     * gave the natural height, X's positions grew by thousands of pixels, it
+     * drew the wrong posts and scrolled to "compensate". A rule keyed by
+     * data-index applies the moment the element is inserted.
+     */
     function startGrid() {
         var queued = false;
         var active = 1;
         var heights = {};   // data-index -> content height
         var keys = {};      // data-index -> post key, to notice X inserting posts at the top
         var states = {};    // data-index -> sub-column bottoms after that post
+        var cells = {};     // data-index -> CSSStyleRule
+        var sheet = null;
+        var listWidth = 0;
+        var mounted = typeof WeakMap === 'function' ? new WeakMap() : null;  // li -> {t: mount time, ok: measured fully}
         var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
         var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+        var SETTLE_MS = 1500;
         function perRow() {
             var v = parseInt(document.documentElement && document.documentElement.getAttribute('data-xdeck-grid'), 10);
             return GRID_STEPS.indexOf(v) > 0 ? v : 1;
@@ -304,31 +318,66 @@
             var m = /translateY\((-?[\d.]+)px\)/.exec(li.style.transform || '');
             return m ? parseFloat(m[1]) : null;
         }
-        function put(li, prop, value) {
-            if (li.style.getPropertyValue(prop) !== value) li.style.setProperty(prop, value);
-        }
         function keyOf(li) {
             var a = li.querySelector('a[href*="/status/"]');
             return a ? a.getAttribute('href') : (li.textContent || '').slice(0, 40);
         }
-        function reset() { heights = {}; keys = {}; states = {}; }
-        function clear() {
-            var all = document.querySelectorAll('main ul > li[data-xg-col]');
-            for (var i = 0; i < all.length; i++) {
-                all[i].style.removeProperty('height');
-                all[i].style.removeProperty('--xg-x');
-                all[i].style.removeProperty('--xg-y');
-                all[i].removeAttribute('data-xg-col');
+        function getSheet() {
+            if (sheet && sheet.ownerNode && sheet.ownerNode.isConnected) return sheet;
+            var s = document.createElement('style');
+            s.id = 'xdeck-grid-cells';
+            document.documentElement.appendChild(s);
+            sheet = s.sheet;
+            cells = {};
+            return sheet;
+        }
+        function setProp(style, name, value) {
+            if (style.getPropertyValue(name) !== value || style.getPropertyPriority(name) !== 'important') {
+                style.setProperty(name, value, 'important');
             }
-            reset();
+        }
+        function cell(idx, height, col, top) {
+            var r = cells[idx];
+            if (!r) {
+                var sh = getSheet();
+                var at = sh.insertRule('html[data-xdeck-grid] main ul[data-xg-list] > li[data-index="' + idx + '"] {}', sh.cssRules.length);
+                r = cells[idx] = sh.cssRules[at];
+            }
+            setProp(r.style, 'height', height + 'px');
+            setProp(r.style, 'transform', 'translate(' + (col * 100) + '%, ' + top + 'px)');
+            setProp(r.style, '--xg-line', col > 0 ? 'inset 1px 0 0 rgb(47, 51, 54)' : 'none');
+        }
+        function reset() {
+            heights = {}; keys = {}; states = {}; cells = {};
+            if (sheet) while (sheet.cssRules.length) sheet.deleteRule(sheet.cssRules.length - 1);
+        }
+        /** Content height of a post. A post mounted again keeps its known height until it is drawn fully again. */
+        function measure(idx, li) {
+            var h = li.firstElementChild ? li.firstElementChild.getBoundingClientRect().height : 0;
+            var known = heights[idx];
+            var m = mounted && mounted.get(li);
+            if (mounted && !m) { m = { t: Date.now(), ok: known == null }; mounted.set(li, m); }
+            if (known == null) return h;
+            if (m && !m.ok) {
+                if (h >= known - 0.5 || Date.now() - m.t > SETTLE_MS) m.ok = true;
+                else return known;
+            }
+            return h > 0 ? h : known;
         }
         function layout() {
             queued = false;
             var k = perRow();
-            if (k !== active) { clear(); active = k; }
+            if (k !== active) { reset(); active = k; }
             if (k < 2) return;
             var ul = document.querySelector('main ul:has(> li[data-index])');
             if (!ul) return;
+            if (!ul.hasAttribute('data-xg-list')) ul.setAttribute('data-xg-list', '');
+            var w = ul.clientWidth;
+            if (w !== listWidth) {   // other widths, other heights
+                listWidth = w;
+                heights = {};
+                if (mounted) mounted = new WeakMap();
+            }
             var byIndex = {}, list = [];
             var kids = ul.children;
             for (var i = 0; i < kids.length; i++) {
@@ -358,17 +407,13 @@
                         seen.add(li.firstElementChild);
                         ro.observe(li.firstElementChild);
                     }
-                    heights[idx] = li.firstElementChild ? li.firstElementChild.getBoundingClientRect().height : 0;
+                    heights[idx] = measure(idx, li);
                     keys[idx] = keyOf(li);
                 }
                 var step = masonryStep(state, heights[idx] || 0);
                 states[idx] = step.bottoms;
                 state = step.bottoms;
-                if (!li) continue;
-                put(li, 'height', step.report + 'px');
-                put(li, '--xg-x', (step.col * 100) + '%');
-                put(li, '--xg-y', step.top + 'px');
-                if (li.getAttribute('data-xg-col') !== String(step.col)) li.setAttribute('data-xg-col', String(step.col));
+                if (li) cell(idx, step.report, step.col, step.top);
             }
         }
         function schedule() {
@@ -378,7 +423,18 @@
             if (document.hidden) setTimeout(layout, 50);
             else requestAnimationFrame(layout);
         }
-        var mo = new MutationObserver(schedule);
+        // New posts are laid out in the same task X added them, before X's
+        // ResizeObserver sees them; everything else waits for the next frame.
+        var mo = new MutationObserver(function (records) {
+            for (var i = 0; i < records.length; i++) {
+                var r = records[i];
+                var now = r.type === 'childList'
+                    ? r.addedNodes.length > 0 && r.target.nodeType === 1 && r.target.matches('main ul')
+                    : r.attributeName === 'data-xdeck-grid';
+                if (now) { layout(); return; }
+            }
+            schedule();
+        });
         var watch = function () {
             if (!document.documentElement) return false;
             mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
