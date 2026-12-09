@@ -18,7 +18,7 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
 - **Posts per row:** show 1 to 6 posts side by side in a column (1 2 3 4 / 5 6 7 8 with 4, never the same post twice). **For you** and **Following** share one layout and start with 2; every other column starts with 1.
   - Posts keep their natural height and stack like bricks: each new post goes under the shorter side, so there are no empty gaps.
   - A column with 2 per row is twice as wide (a "2×" badge in its header), so each of its halves is exactly as wide as a normal column.
-  - Scrolling and loading more posts work as normal: each post tells X how far the shorter side grew, so X's own positions match the layout.
+  - Scrolling and loading more posts work as normal, down and back up: each post tells X how far the shorter side grew, so X's own positions match the layout. Posts don't jump, vanish or swap sides when you scroll back up.
   - It applies only on the column's start page; a post opened inside the column shows normally.
 - **Per-column controls:** Back (when you open a post inside a column), scroll to top, refresh, open in a new tab, remove.
 - **Auto-refresh** per column: off, 1, 2, 5 or 15 minutes. It refreshes only when the column is idle at the top, so it never moves what you are reading. A green dot marks live columns.
@@ -48,6 +48,7 @@ X serves its pages with `X-Frame-Options: SAMEORIGIN` and `Content-Security-Poli
 - On `x.com`, `x.com/home` and `x.com/i/xdeck` the script stops X's app from loading and builds the deck instead.
 - Each column is an `<iframe>` of a normal x.com page, named `xdeck:<id>`.
 - In such a frame the script only adds a few CSS rules.
+- **Posts per row** works with X's own list, which only keeps the posts near the screen and measures each one the moment it is added. The height and position of every post are stored in a CSS rule for its place in the list (`li[data-index="…"]`), not on the post itself. So a post that X adds again while you scroll back up has the right size at once, and X never sees a wrong height.
 
 Comparable browser extensions such as ReDeck remove X's `Content-Security-Policy` and `X-Frame-Options` headers for all of x.com. xDeck changes no headers and needs no extension permissions.
 
