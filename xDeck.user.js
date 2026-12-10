@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.7.3
+// @version      0.7.4
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -1985,7 +1985,7 @@
         '.xd-search-form { position: relative; display: flex; }',
         '.xd-search-ico { position: absolute; left: 16px; top: 50%; width: 18px; height: 18px; margin-top: -9px; color: var(--xd-muted); pointer-events: none; }',
         '.xd-search-form:focus-within .xd-search-ico { color: var(--xd-blue); }',
-        '.xd-search-input { padding-left: 46px; font-size: 15px; }',
+        '.xd-search-form .xd-search-input { padding-left: 46px; font-size: 15px; }',
         '.xd-search-hint { margin-top: 10px; margin-bottom: 12px; font-size: 13px; line-height: 16px; color: var(--xd-muted); }',
         '.xd-pop > .xd-search-list { margin-left: 0; margin-right: 0; display: flex; flex-direction: column; }',
         '.xd-search-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; border: 0; background: transparent;',
