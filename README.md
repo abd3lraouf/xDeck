@@ -22,9 +22,10 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
   - It applies only on the column's start page; a post opened inside the column shows normally.
 - **Per-column controls:** Back (when you open a post inside a column), scroll to top, refresh, open in a new tab, remove.
 - **Auto-refresh** per column: off, 1, 2, 5 or 15 minutes. It refreshes only when the column is idle at the top, so it never moves what you are reading. A green dot marks live columns.
+- **Search:** the search button in the rail (or /) opens a search box. Enter opens the latest posts in a new Search column, or shows the column already open for those words. X's own search box sits in a sidebar that a column has no room for.
 - **Rail:** every column has a colour-coded button with its number; the columns on screen are marked. Buttons show a tooltip with their keyboard shortcut. The zoom button opens a small panel with a slider, presets and Columns on screen.
 - **Menus and panels close** on a click anywhere outside them, also inside a column, and with Esc.
-- **Keyboard:** N new post · A add column · R refresh all · 1–9 jump to a column (Alt+1–9 while inside a column) · + − 0 zoom · , settings · Esc close.
+- **Keyboard:** N new post · A add column · / search (also inside a column) · R refresh all · 1–9 jump to a column (Alt+1–9 while inside a column) · + − 0 zoom · , settings · Esc close.
 - Wide columns use their whole width (X normally stops at 1280 px), and X's Grok/Chat bubbles and mobile bottom bar are hidden in columns.
 - **Resize a column** by dragging its right edge: it follows the mouse exactly and a badge shows the width. Double-click the edge for automatic width. A column you resize, or set to S, M, L or XL in its menu, keeps that width; "Fill the screen" stretches only the columns on **Auto**.
 - **Drag a column by its header** to reorder it. The column lifts with a glow and follows the mouse, the other columns slide aside, and a glowing slot shows where it will land. On release it settles with a spring. The deck scrolls sideways near the edges. This uses CSS order, so the columns never reload.

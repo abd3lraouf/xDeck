@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.7.2
+// @version      0.7.3
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -580,7 +580,7 @@
             var t = ev.target;
             if (!t || !t.closest) return;
             if (!t.closest('.xd-menu, .xd-more')) self.closeMenus();
-            if (!t.closest('.xd-pop, .xd-zoom-chip')) self.closePops();
+            if (!t.closest('.xd-pop, .xd-zoom-chip, .xd-search-btn')) self.closePops();
             if (self.panel && !t.closest('.xd-panel, [data-panel]')) self.closePanel();
         }, true);
         // a press inside a column goes to its frame: the deck only sees its window lose focus
@@ -643,6 +643,9 @@
         var add = this.railButton('plus', 'Add column', 'A', 'xd-rail-add', function () { self.togglePanel('add'); });
         add.setAttribute('data-panel', 'add');
         rail.appendChild(add);
+        var search = this.railButton('search', 'Search', '/', 'xd-search-btn', function () { self.toggleSearchPop(search); });
+        this.searchBtn = search;
+        rail.appendChild(search);
         this.navList = el('div', 'xd-rail-cols');
         rail.appendChild(this.navList);
         rail.appendChild(el('div', 'xd-rail-space'));
@@ -1345,6 +1348,15 @@
             if (m && ev.altKey && !ev.ctrlKey && !ev.metaKey) {
                 ev.preventDefault();
                 self.jumpTo(Number(m[1]) - 1);
+                return;
+            }
+            // X's own "/" focuses a search box the column has no room for: open the deck's search
+            var t = ev.target;
+            var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+            if (ev.key === '/' && !typing && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                self.openSearchPop();
             }
         }, true);
     };
@@ -1366,6 +1378,7 @@
         var act = {
             n: function (d) { d.openCompose(); },
             a: function (d) { d.togglePanel('add'); },
+            '/': function (d) { d.openSearchPop(); },
             r: function (d) { for (var id in d.cols) d.refreshColumn(d.cols[id], true); },
             ',': function (d) { d.togglePanel('settings'); },
             '+': function (d) { d.stepZoom(1); },
@@ -1485,6 +1498,89 @@
         this.syncZoomPop();
         void box.offsetWidth;
         box.classList.add('is-open');
+    };
+
+    /**
+     * Search next to the rail. X keeps its search box in a sidebar that a
+     * column has no room for, so the deck brings its own: Enter opens the
+     * latest posts as a Search column, or shows the one already open.
+     */
+    Deck.prototype.toggleSearchPop = function (anchor) {
+        var self = this;
+        var was = this.pop && this.pop.anchor === anchor;
+        this.closePops();
+        this.closeMenus();
+        this.closePanel();
+        if (this.hideTip) this.hideTip();
+        if (was) return;
+        var box = el('div', 'xd-pop xd-search-pop');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-label', 'Search');
+        var form = el('form', 'xd-search-form');
+        form.setAttribute('role', 'search');
+        form.appendChild(icon('search', 'xd-search-ico'));
+        var input = el('input', 'xd-input xd-search-input');
+        input.type = 'text';
+        input.placeholder = 'Search';
+        input.setAttribute('aria-label', 'Search X');
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('enterkeyhint', 'search');
+        input.spellcheck = false;
+        form.appendChild(input);
+        box.appendChild(form);
+        box.appendChild(el('div', 'xd-search-hint', 'Enter opens the latest posts in a new column. Also: from:user, #tag, "exact words".'));
+        var open = this.state.columns.filter(function (c) { return c.type === 'search'; });
+        if (open.length) {
+            box.appendChild(el('div', 'xd-menu-label', 'Search columns'));
+            var list = el('div', 'xd-search-list');
+            open.forEach(function (c) {
+                var b = el('button', 'xd-search-item');
+                b.type = 'button';
+                b.appendChild(icon('search'));
+                b.appendChild(el('span', '', c.title));
+                b.addEventListener('click', function () { self.closePops(); self.revealColumn(c.id, true); });
+                list.appendChild(b);
+            });
+            box.appendChild(list);
+        }
+        form.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            var q = input.value.trim();
+            if (!q) { input.focus(); return; }
+            self.closePops();
+            self.openSearch(q);
+        });
+        this.app.appendChild(box);
+        var z = this.zoom();
+        var r = anchor.getBoundingClientRect(), ar = this.app.getBoundingClientRect();
+        box.style.top = Math.max(8, (r.top - ar.top) / z - 8) + 'px';
+        anchor.classList.add('is-on');
+        this.pop = { box: box, anchor: anchor };
+        void box.offsetWidth;
+        box.classList.add('is-open');
+        input.focus();
+    };
+
+    /** Opens the search popover (keeps it open if it is already). */
+    Deck.prototype.openSearchPop = function () {
+        if (!this.searchBtn) return;
+        if (this.pop && this.pop.anchor === this.searchBtn) {
+            var i = this.pop.box.querySelector('input');
+            if (i) i.focus();
+            return;
+        }
+        this.toggleSearchPop(this.searchBtn);
+    };
+
+    /** Shows the Search column for q, adding one if there is none yet. */
+    Deck.prototype.openSearch = function (q) {
+        var path = columnPath('search', q);
+        if (!path) return;
+        for (var i = 0; i < this.state.columns.length; i++) {
+            var c = this.state.columns[i];
+            if (c.type === 'search' && samePlace(c.path, path)) { this.revealColumn(c.id, true); return; }
+        }
+        this.addColumn('search', q);
     };
 
     Deck.prototype.closeMenus = function () {
@@ -1884,6 +1980,19 @@
         '  transform-origin: bottom left; opacity: 0; transform: scale(.96); transition: opacity .15s ease, transform .15s ease; }',
         '.xd-pop.is-open { opacity: 1; transform: none; }',
         '.xd-pop > * { margin-left: 16px; margin-right: 16px; }',
+        // search popover (X's search pill)
+        '.xd-search-pop { width: 380px; padding: 12px 0 8px; transform-origin: top left; }',
+        '.xd-search-form { position: relative; display: flex; }',
+        '.xd-search-ico { position: absolute; left: 16px; top: 50%; width: 18px; height: 18px; margin-top: -9px; color: var(--xd-muted); pointer-events: none; }',
+        '.xd-search-form:focus-within .xd-search-ico { color: var(--xd-blue); }',
+        '.xd-search-input { padding-left: 46px; font-size: 15px; }',
+        '.xd-search-hint { margin-top: 10px; margin-bottom: 12px; font-size: 13px; line-height: 16px; color: var(--xd-muted); }',
+        '.xd-pop > .xd-search-list { margin-left: 0; margin-right: 0; display: flex; flex-direction: column; }',
+        '.xd-search-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; border: 0; background: transparent;',
+        '  color: var(--xd-text); font: inherit; font-size: 15px; font-weight: 700; text-align: left; cursor: pointer; }',
+        '.xd-search-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+        '.xd-search-item .xd-ico { width: 18px; height: 18px; color: var(--xd-muted); }',
+        '.xd-search-item:hover, .xd-search-item:focus-visible { background: var(--xd-hover); outline: none; }',
         '.xd-pop-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }',
         '.xd-pop-title { font-size: 20px; line-height: 24px; font-weight: 800; }',
         '.xd-pop-value { font-size: 15px; font-weight: 700; color: var(--xd-blue); font-variant-numeric: tabular-nums; }',
