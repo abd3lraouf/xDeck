@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.7.4
+// @version      0.7.5
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -40,6 +40,7 @@
     // ------------------------------------------------------------------ model
     var WIDTHS = { s: 340, m: 400, l: 480, xl: 600 };
     var MIN_W = 260, MAX_W = 1600;
+    var FIT_MIN = 320;   // "Fill the screen" shrinks a column no further than this per post row
     var REFRESH_STEPS = [0, 60, 120, 300, 900];
     var GRID_STEPS = [1, 2, 3, 4, 5, 6];
     var SCALE_STEPS = [0.85, 1, 1.15, 1.3];
@@ -591,6 +592,16 @@
             }, 0);
         });
         var navQueued = false;
+        // The wheel over a column header (outside X's page) scrolls the deck sideways.
+        this.strip.addEventListener('wheel', function (ev) {
+            var s = self.strip;
+            if (ev.ctrlKey || s.scrollWidth <= s.clientWidth + 1) return;
+            if (Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
+            if (!ev.target.closest || !ev.target.closest('.xd-col-head')) return;
+            ev.preventDefault();
+            var d = ev.deltaMode === 1 ? ev.deltaY * 40 : ev.deltaMode === 2 ? ev.deltaY * s.clientWidth : ev.deltaY;
+            s.scrollBy({ left: d, behavior: 'instant' });
+        }, { passive: false });
         this.strip.addEventListener('scroll', function () {
             if (navQueued) return;
             navQueued = true;
@@ -825,7 +836,8 @@
         var span = rt.col.grid || 1;
         var w = (rt.col.px || (this.state.perScreen ? this.unit : (WIDTHS[rt.col.width] || WIDTHS.m))) * span;
         rt.root.style.setProperty('--xd-w', w + 'px');
-        // A column given a width keeps it; "Fill the screen" stretches only the automatic ones.
+        // A column given a width keeps it while there is room; "Fill the screen" stretches only the
+        // automatic ones, and shrinks every column when they don't fit (see FIT_MIN).
         rt.root.classList.toggle('is-sized', !!rt.col.px);
         rt.root.style.setProperty('--xd-span', String(span));
         rt.root.classList.toggle('is-wide', span > 1);
@@ -871,9 +883,13 @@
 
     Deck.prototype.applyOrder = function () {
         var self = this;
+        var n = this.state.columns.length;
         this.state.columns.forEach(function (c, i) {
             var rt = self.cols[c.id];
-            if (rt) rt.root.style.order = String(i);
+            if (!rt) return;
+            rt.root.style.order = String(i);
+            // the last column's resize handle stays inside the deck, so nothing pokes out sideways
+            rt.root.classList.toggle('is-last', i === n - 1);
         });
     };
 
@@ -1836,7 +1852,7 @@
             });
             self.save();
         }));
-        allw.appendChild(el('div', 'xd-set-note', 'Auto columns share the free space when "Fill the screen" is on.'));
+        allw.appendChild(el('div', 'xd-set-note', 'Auto columns share the free space when "Fill the screen" is on. When columns don\'t fit, all of them shrink together; past their smallest width the deck scrolls sideways.'));
         p.appendChild(allw);
 
         var reset = el('button', 'xd-menu-btn is-danger xd-reset');
@@ -2031,8 +2047,13 @@
         '.xd-col { position: relative; flex: 0 0 var(--xd-w, 400px); width: var(--xd-w, 400px); display: flex; flex-direction: column;',
         '  border-right: 1px solid var(--xd-line); background: var(--xd-bg); min-height: 0;',
         '  transition: flex-basis .3s cubic-bezier(.2, .8, .2, 1), width .3s cubic-bezier(.2, .8, .2, 1), opacity .3s ease, transform .35s cubic-bezier(.2, .8, .2, 1); }',
-        '.xd-app.is-fit .xd-col { flex: var(--xd-span, 1) 0 var(--xd-w, 400px); }',
-        '.xd-app.is-fit .xd-col.is-sized { flex: 0 0 var(--xd-w, 400px); }',
+        // Fill the screen: columns grow into free space and all shrink together when there is
+        // too little, down to a floor per post row; below that the deck scrolls sideways.
+        '.xd-app.is-fit .xd-col { flex: var(--xd-span, 1) 1 var(--xd-w, 400px); min-width: min(var(--xd-w, 400px), calc(var(--xd-span, 1) * ' + FIT_MIN + 'px)); }',
+        '.xd-app.is-fit .xd-col.is-sized { flex: 0 1 var(--xd-w, 400px); }',
+        '.xd-strip { scroll-snap-type: x proximity; }',
+        '.xd-col { scroll-snap-align: start; }',
+        '.xd-app.is-dragging .xd-strip, .xd-app.is-resizing .xd-strip { scroll-snap-type: none; }',
         '.xd-col.is-entering { opacity: 0; transform: translateY(12px); }',
         '.xd-col.is-leaving { opacity: 0; transform: scale(.97); flex-basis: 0 !important; width: 0; min-width: 0; overflow: hidden; border: 0; }',
         // header: X's sticky page header
@@ -2089,6 +2110,8 @@
         '@keyframes xd-breathe { 50% { opacity: .5; } }',
         // resize & drag, in X blue
         '.xd-resize { position: absolute; top: 0; bottom: 0; right: -6px; width: 12px; z-index: 7; cursor: col-resize; touch-action: none; }',
+        '.xd-col.is-last .xd-resize { right: 0; width: 8px; }',
+        '.xd-col.is-last .xd-resize-bar { left: auto; right: 0; }',
         '.xd-resize-bar { position: absolute; top: 0; bottom: 0; left: 5px; width: 2px; opacity: 0; background: var(--xd-blue); transition: opacity .2s; }',
         '.xd-resize:hover .xd-resize-bar, .xd-col.is-resizing .xd-resize-bar { opacity: 1; }',
         '.xd-app.is-dragging .xd-resize { display: none; }',

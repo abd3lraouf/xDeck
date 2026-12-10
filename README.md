@@ -9,7 +9,7 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
 - **4K-ready:**
   - Auto zoom picks 150% on a 4K screen at 100% Windows scaling.
   - A zoom slider runs from 75% to 200%, and the rail has − / + buttons (10% a step); click the percentage to go back to automatic.
-  - "Fill the screen" stretches the columns to use the full width.
+  - "Fill the screen" makes the columns use the full width: they grow into free space, and when you add a column they all shrink to make room. A column shrinks no further than 320 px per post row (960 px with 3 per row); past that the deck scrolls sideways.
   - **Columns on screen** (Settings): pick 3 to 8 and that many single columns fill the screen exactly; scroll sideways for the rest. A 2-per-row column counts as two.
   - **Text size** per column (column menu): 85%, 100%, 115% or 130%.
   - Each column can be S, M, L or XL.
@@ -27,7 +27,8 @@ A TweetDeck-style dashboard for X as a Tampermonkey userscript. Open **x.com** a
 - **Menus and panels close** on a click anywhere outside them, also inside a column, and with Esc.
 - **Keyboard:** N new post · A add column · / search (also inside a column) · R refresh all · 1–9 jump to a column (Alt+1–9 while inside a column) · + − 0 zoom · , settings · Esc close.
 - Wide columns use their whole width (X normally stops at 1280 px), and X's Grok/Chat bubbles and mobile bottom bar are hidden in columns.
-- **Resize a column** by dragging its right edge: it follows the mouse exactly and a badge shows the width. Double-click the edge for automatic width. A column you resize, or set to S, M, L or XL in its menu, keeps that width; "Fill the screen" stretches only the columns on **Auto**.
+- **Resize a column** by dragging its right edge: it follows the mouse exactly and a badge shows the width. Double-click the edge for automatic width. A column you resize, or set to S, M, L or XL in its menu, keeps that width while there is room; "Fill the screen" stretches only the columns on **Auto**, and shrinks all of them together when they don't fit.
+- **Scroll sideways** once the columns are wider than the screen: the mouse wheel over a column header moves the deck left and right (also Shift + wheel, or the scrollbar), and it stops at column edges.
 - **Drag a column by its header** to reorder it. The column lifts with a glow and follows the mouse, the other columns slide aside, and a glowing slot shows where it will land. On release it settles with a spring. The deck scrolls sideways near the edges. This uses CSS order, so the columns never reload.
 - **New post** opens X's own composer floating over the deck. Esc or a click outside closes it.
 - **Gentle loading.** Columns load one after another, with shimmering placeholders, instead of starting every X app at once.
