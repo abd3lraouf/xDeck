@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xDeck – multi-column X dashboard
 // @namespace    https://github.com/abd3lraouf
-// @version      0.7.5
+// @version      0.7.6
 // @description  TweetDeck-style multi-column dashboard for X: opening x.com shows the deck (Classic X is one click away). Columns are real x.com pages, so everything X can do works inside them. Built for wide and 4K screens: column widths, zoom, fit-to-screen, auto-refresh, drag to reorder. No security headers are removed.
 // @author       abd3lraouf
 // @match        https://x.com/*
@@ -1096,10 +1096,25 @@
         }
     };
 
+    /**
+     * "Fill the screen": a column added or removed shares the width out again,
+     * so dragged widths go back to automatic and every post row is as wide as the next.
+     */
+    Deck.prototype.shareEvenly = function () {
+        if (!this.state.fit || this.state.perScreen) return;
+        for (var i = 0; i < this.state.columns.length; i++) {
+            var c = this.state.columns[i];
+            if (!c.px) continue;
+            c.px = 0;
+            if (this.cols[c.id]) this.sizeColumn(this.cols[c.id]);
+        }
+    };
+
     Deck.prototype.addColumn = function (type, value) {
         var col = makeColumn(type, value);
         if (!col) return false;
         this.state.columns.push(col);
+        this.shareEvenly();
         this.save();
         this.mountColumn(col, true);
         this.updateEmpty();
@@ -1113,6 +1128,7 @@
         var self = this;
         this.state.columns = this.state.columns.filter(function (c) { return c.id !== rt.col.id; });
         delete this.cols[rt.col.id];
+        this.shareEvenly();
         this.save();
         this.updateEmpty();
         var done = function () { if (rt.root.parentNode) rt.root.remove(); };
@@ -1852,7 +1868,7 @@
             });
             self.save();
         }));
-        allw.appendChild(el('div', 'xd-set-note', 'Auto columns share the free space when "Fill the screen" is on. When columns don\'t fit, all of them shrink together; past their smallest width the deck scrolls sideways.'));
+        allw.appendChild(el('div', 'xd-set-note', 'With "Fill the screen" on, every post row is equally wide (a column with 3 per row gets 3 shares). Adding or removing a column shares the width out again. Past ' + FIT_MIN + ' px per row the deck scrolls sideways.'));
         p.appendChild(allw);
 
         var reset = el('button', 'xd-menu-btn is-danger xd-reset');
@@ -2049,7 +2065,8 @@
         '  transition: flex-basis .3s cubic-bezier(.2, .8, .2, 1), width .3s cubic-bezier(.2, .8, .2, 1), opacity .3s ease, transform .35s cubic-bezier(.2, .8, .2, 1); }',
         // Fill the screen: columns grow into free space and all shrink together when there is
         // too little, down to a floor per post row; below that the deck scrolls sideways.
-        '.xd-app.is-fit .xd-col { flex: var(--xd-span, 1) 1 var(--xd-w, 400px); min-width: min(var(--xd-w, 400px), calc(var(--xd-span, 1) * ' + FIT_MIN + 'px)); }',
+        // Auto columns start from 0 and grow by their post rows, so every post row gets the same width.
+        '.xd-app.is-fit .xd-col { flex: var(--xd-span, 1) 1 0px; min-width: min(var(--xd-w, 400px), calc(var(--xd-span, 1) * ' + FIT_MIN + 'px)); }',
         '.xd-app.is-fit .xd-col.is-sized { flex: 0 1 var(--xd-w, 400px); }',
         '.xd-strip { scroll-snap-type: x proximity; }',
         '.xd-col { scroll-snap-align: start; }',
